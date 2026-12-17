@@ -1,0 +1,17 @@
+# Servidor de la arena (WebSocket) para Render.com
+services:
+  - type: web
+    name: ren-arena
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install --omit=dev --ignore-scripts
+    startCommand: node arena-server/index.mjs
+    healthCheckPath: /
+    envVars:
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
+        sync: false
+      - key: NEXT_PUBLIC_ADMIN_PIN
+        sync: false

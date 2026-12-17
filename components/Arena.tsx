@@ -1,0 +1,602 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Heart, Users, Timer, WifiOff, Snowflake } from "lucide-react";
+import Podium from "./Podium";
+import { ARENA, treesFor } from "@/lib/arenaConfig";
+import { arenaConnect, arenaConnected, arenaListen, arenaSend } from "@/lib/arena";
+import type { Player } from "@/types/game";
+
+type Phase = "warmup" | "countdown" | "playing" | "ended";
+interface Snap {
+  ph: Phase;
+  cd: number;
+  tl: number;
+  z: number;
+  p: number[][]; // [idx, x, y, hp, alive, outside, shieldSecs, novaReady, csDesdeÚltimoDisparo]
+  g?: number[][]; // regalos [id, x, y]
+  b: number[][]; // [id, x, y, dx*100, dy*100]
+  w: { winner: string | null; second: string | null } | null;
+  mp?: [number, number]; // tamaño del mapa
+}
+interface Hud { ph: Phase; cd: number; tl: number; alive: number; total: number; hp: number; meIn: boolean; meAlive: boolean; outside: boolean; shield: number; nova: boolean }
+
+const COLORS = ["#7B2FBE", "#1E9BF0", "#F7A41D", "#C8102E", "#16a34a", "#E8B84A", "#db2777", "#0d9488", "#4f46e5", "#ea580c"];
+const { R, SPEED, BALL_SPEED, BALL_R, HP, TREE_R, COOLDOWN } = ARENA;
+
+const ORNAMENTS = ["#C8102E", "#F7A41D", "#1E9BF0", "#db2777", "#E8B84A", "#a855f7"];
+const WRAPS = [
+  ["#C8102E", "#E8B84A"], ["#1E9BF0", "#ffffff"], ["#7B2FBE", "#F7A41D"],
+  ["#16a34a", "#C8102E"], ["#db2777", "#7dd3fc"], ["#F7A41D", "#7B2FBE"],
+];
+
+/** Árbol navideño grande con esferas de colores y estrella. */
+function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number, t: number, seed: number) {
+  const r = TREE_R;
+  ctx.beginPath();
+  ctx.ellipse(x, y + r * 0.85, r * 0.95, r * 0.3, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0,0,0,0.3)";
+  ctx.fill();
+  ctx.fillStyle = "#7c4a1e";
+  ctx.fillRect(x - 6, y + r * 0.45, 12, r * 0.4);
+  const layers: [number, number, string][] = [
+    [r * 0.55, r * 1.1, "#166534"],
+    [r * 0.05, r * 0.9, "#15803d"],
+    [-r * 0.4, r * 0.68, "#22c55e"],
+  ];
+  for (const [ly, lw, col] of layers) {
+    ctx.beginPath();
+    ctx.moveTo(x, ly + y - r * 0.85);
+    ctx.lineTo(x - lw, y + ly);
+    ctx.lineTo(x + lw, y + ly);
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.35)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  const spots: [number, number][] = [[-0.55, 0.35], [0.5, 0.4], [-0.15, 0.1], [0.3, -0.05], [-0.35, -0.25], [0.1, -0.45], [0.05, 0.42]];
+  spots.forEach(([dx, dy], k) => {
+    const blink = 0.6 + 0.4 * Math.sin(t / 300 + k + seed);
+    ctx.beginPath();
+    ctx.arc(x + dx * r, y + dy * r, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = ORNAMENTS[(k + seed) % ORNAMENTS.length];
+    ctx.globalAlpha = blink;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  });
+  ctx.font = "22px serif";
+  ctx.fillText("⭐", x, y - r * 1.25);
+}
+
+/** Regalo de colores con cinta y moño. */
+function drawGift(ctx: CanvasRenderingContext2D, x: number, y: number, t: number, id: number) {
+  const [box, ribbon] = WRAPS[id % WRAPS.length];
+  const s = 30;
+  const glow = 30 + Math.sin(t / 200) * 5;
+  const g = ctx.createRadialGradient(x, y, 4, x, y, glow);
+  g.addColorStop(0, "rgba(255,240,180,0.7)");
+  g.addColorStop(1, "rgba(255,240,180,0)");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, glow, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = box;
+  ctx.fillRect(x - s / 2, y - s / 2 + 4, s, s - 4);
+  ctx.fillRect(x - s / 2 - 3, y - s / 2, s + 6, 8);
+  ctx.fillStyle = ribbon;
+  ctx.fillRect(x - 3, y - s / 2, 6, s);
+  ctx.fillRect(x - s / 2, y - 1, s, 5);
+  ctx.beginPath();
+  ctx.ellipse(x - 7, y - s / 2 - 4, 7, 4, -0.5, 0, Math.PI * 2);
+  ctx.ellipse(x + 7, y - s / 2 - 4, 7, 4, 0.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.8)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x - s / 2, y - s / 2 + 4, s, s - 4);
+}
+const JOY = 50;
+
+interface Props { players: Player[]; me?: Player; projector?: boolean; onChange?: () => void }
+
+export default function Arena({ players, me, projector, onChange }: Props) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const net = useRef({
+    roster: new Map<number, { id: string; name: string; avatar: string }>(),
+    snap: null as Snap | null,
+    snapAt: 0,
+    myIdx: -1,
+    myShotAt: 0,
+    disp: new Map<number, { x: number; y: number }>(),
+    self: { x: 0, y: 0, init: false },
+  });
+  const input = useRef({
+    keys: new Set<string>(),
+    jx: 0,
+    jy: 0,
+    joy: null as null | { id: number; ox: number; oy: number; cx: number; cy: number },
+  });
+  const [connected, setConnected] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const [hud, setHud] = useState<Hud>({ ph: "warmup", cd: 0, tl: 0, alive: 0, total: 0, hp: HP, meIn: false, meAlive: false, outside: false, shield: 0, nova: false });
+  const [result, setResult] = useState<Snap["w"]>(null);
+  const [feed, setFeed] = useState<{ id: number; text: string }[]>([]);
+  const meId = me?.id;
+  // Recargar la lista de la base cuando termina la batalla o alguien se congela
+  const changeRef = useRef(onChange);
+  changeRef.current = onChange;
+  const hudAlive = hud.alive;
+  useEffect(() => { changeRef.current?.(); }, [result, hud.meAlive]);
+  useEffect(() => {
+    if (hud.ph !== "playing") return;
+    const t = setTimeout(() => changeRef.current?.(), 1500);
+    return () => clearTimeout(t);
+  }, [hudAlive, hud.ph]);
+
+  const moveVec = () => {
+    const i = input.current;
+    let x: number, y: number;
+    if (i.joy) { x = i.jx; y = i.jy; }
+    else {
+      const k = i.keys;
+      x = (k.has("d") || k.has("arrowright") ? 1 : 0) - (k.has("a") || k.has("arrowleft") ? 1 : 0);
+      y = (k.has("s") || k.has("arrowdown") ? 1 : 0) - (k.has("w") || k.has("arrowup") ? 1 : 0);
+    }
+    const l = Math.hypot(x, y);
+    return l > 1 ? { x: x / l, y: y / l } : { x, y };
+  };
+  const shoot = () => { arenaSend({ t: "f" }); net.current.myShotAt = performance.now(); navigator.vibrate?.(10); };
+
+  /* Conexión */
+  useEffect(() => {
+    const off = arenaConnect(me ? { t: "join", id: me.id, name: me.name, avatar: me.avatar } : { t: "watch" });
+    const t = setTimeout(() => setSlow(true), 4000);
+    setConnected(arenaConnected());
+    const unl = arenaListen((m) => {
+      const n = net.current;
+      if (m.t === "close") { setConnected(false); return; }
+      setConnected(true);
+      if (m.t === "open") return;
+      else if (m.t === "you") { n.myIdx = m.i; n.self.init = false; }
+      else if (m.t === "r") n.roster = new Map(m.l.map((x: [number, string, string, string]) => [x[0], { id: x[1], name: x[2], avatar: x[3] }]));
+      else if (m.t === "s") { n.snap = m; n.snapAt = performance.now(); }
+      else if (m.t === "k") {
+        const id = Math.random();
+        setFeed((f) => [{ id, text: m.msg as string }, ...f].slice(0, 4));
+        setTimeout(() => setFeed((f) => f.filter((x) => x.id !== id)), 6000);
+      }
+    });
+    return () => { clearTimeout(t); unl(); off(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meId]);
+
+  /* Teclado (computador) */
+  useEffect(() => {
+    if (!meId) return;
+    const down = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (k === " " || k === "enter") { e.preventDefault(); if (!e.repeat) shoot(); return; }
+      if (k.startsWith("arrow")) e.preventDefault();
+      input.current.keys.add(k);
+    };
+    const up = (e: KeyboardEvent) => input.current.keys.delete(e.key.toLowerCase());
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+  }, [meId]);
+
+  /* Envío de controles */
+  useEffect(() => {
+    if (!meId) return;
+    let last = "", lastAt = 0;
+    const t = setInterval(() => {
+      const v = moveVec();
+      const s = `${v.x.toFixed(2)},${v.y.toFixed(2)}`;
+      const now = performance.now();
+      if (s !== last || now - lastAt > 1000) {
+        arenaSend({ t: "in", x: +v.x.toFixed(2), y: +v.y.toFixed(2) });
+        last = s;
+        lastAt = now;
+      }
+    }, 50);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meId]);
+
+  /* Render */
+  useEffect(() => {
+    let raf = 0, last = performance.now(), hudAt = 0;
+    const treeCache: { key: string; trees: [number, number][] } = { key: "", trees: [] };
+    const loop = (t: number) => {
+      raf = requestAnimationFrame(loop);
+      const dt = Math.min(0.05, (t - last) / 1000);
+      last = t;
+      const cv = canvasRef.current, wrap = wrapRef.current;
+      if (!cv || !wrap) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = wrap.clientWidth, h = wrap.clientHeight;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+        cv.width = Math.round(w * dpr);
+        cv.height = Math.round(h * dpr);
+      }
+      const ctx = cv.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = "#070d1a";
+      ctx.fillRect(0, 0, w, h);
+
+      const n = net.current, s = n.snap;
+      if (!s) return;
+      const W = s.mp?.[0] ?? ARENA.W, H = s.mp?.[1] ?? ARENA.H;
+      const mapKey = `${W}x${H}`;
+      if (treeCache.key !== mapKey) { treeCache.key = mapKey; treeCache.trees = treesFor(W, H); }
+      const TREES = treeCache.trees;
+
+      // Interpolación de posiciones
+      let mine: number[] | undefined;
+      const k = Math.min(1, dt * 12);
+      for (const p of s.p) {
+        const [i, x, y] = p;
+        let d = n.disp.get(i);
+        if (!d) { d = { x, y }; n.disp.set(i, d); }
+        d.x += (x - d.x) * k;
+        d.y += (y - d.y) * k;
+        if (i === n.myIdx) mine = p;
+      }
+
+      // Predicción del propio movimiento
+      const self = n.self;
+      if (mine) {
+        const [, x, y, , alive] = mine;
+        if (!self.init) { self.x = x; self.y = y; self.init = true; }
+        if (alive && (s.ph === "warmup" || s.ph === "playing")) {
+          const v = moveVec();
+          self.x = Math.max(R, Math.min(W - R, self.x + v.x * SPEED * dt));
+          self.y = Math.max(R, Math.min(H - R, self.y + v.y * SPEED * dt));
+          for (const [tx, ty] of TREES) {
+            const dx = self.x - tx, dy = self.y - ty, dd = Math.hypot(dx, dy), min = TREE_R + R;
+            if (dd < min && dd > 0.01) { self.x = tx + (dx * min) / dd; self.y = ty + (dy * min) / dd; }
+          }
+        }
+        const ex = x - self.x, ey = y - self.y;
+        if (Math.hypot(ex, ey) > 90) { self.x = x; self.y = y; }
+        else { const c = Math.min(1, dt * 3); self.x += ex * c; self.y += ey * c; }
+      }
+
+      // Cámara
+      const follow = !projector && mine && mine[4] === 1;
+      let sc: number, ox: number, oy: number;
+      if (follow) {
+        sc = Math.min(w, h) / 480;
+        ox = w / 2 - self.x * sc;
+        oy = h / 2 - self.y * sc;
+      } else {
+        sc = Math.min(w / W, h / H) * 0.97;
+        ox = (w - W * sc) / 2;
+        oy = (h - H * sc) / 2;
+      }
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.scale(sc, sc);
+
+      // Mapa nevado
+      const grad = ctx.createLinearGradient(0, 0, W, H);
+      grad.addColorStop(0, "#132a4f");
+      grad.addColorStop(1, "#0e1f3d");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = "rgba(255,255,255,0.05)";
+      ctx.lineWidth = 2;
+      for (let gx = 100; gx < W; gx += 100) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
+      for (let gy = 100; gy < H; gy += 100) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      // Zona segura
+      const zr = Math.max(0, s.z);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.clip();
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.arc(W / 2, H / 2, zr, 0, Math.PI * 2, true);
+      ctx.fillStyle = "rgba(200,16,46,0.28)";
+      ctx.fill("evenodd");
+      ctx.beginPath();
+      ctx.arc(W / 2, H / 2, zr, 0, Math.PI * 2);
+      ctx.strokeStyle = "#7dd3fc";
+      ctx.lineWidth = 4;
+      ctx.setLineDash([18, 12]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Borde del mapa
+      ctx.strokeStyle = "#E8B84A";
+      ctx.lineWidth = 8;
+      ctx.strokeRect(0, 0, W, H);
+
+      // Árboles (bloquean bolas y jugadores)
+      TREES.forEach(([tx, ty], k) => drawTree(ctx, tx, ty, t, k));
+
+      // Regalos con poderes
+      for (const gf of s.g ?? []) drawGift(ctx, gf[1], gf[2] + Math.sin(t / 250 + gf[0]) * 4, t, gf[0]);
+
+      const pos = (i: number) => (i === n.myIdx && self.init ? self : n.disp.get(i)!);
+
+      // Muñecos de nieve
+      for (const p of s.p) {
+        if (p[4]) continue;
+        const d = pos(p[0]);
+        const info = n.roster.get(p[0]);
+        ctx.font = "36px serif";
+        ctx.fillText("⛄", d.x, d.y);
+        if (info) {
+          ctx.font = "bold 12px sans-serif";
+          ctx.fillStyle = "rgba(255,255,255,0.55)";
+          ctx.fillText(info.name.split(" ")[0], d.x, d.y + 28);
+        }
+      }
+
+      // Jugadores vivos
+      for (const p of s.p) {
+        const [i, , , hp, alive, out, shield, nova, since] = p;
+        if (!alive) continue;
+        const d = pos(i);
+        const info = n.roster.get(i);
+        const isMe = i === n.myIdx;
+        if (shield) {
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, R + 9 + Math.sin(t / 120) * 1.5, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(125,211,252,0.22)";
+          ctx.fill();
+          ctx.strokeStyle = "#7dd3fc";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+        if (nova) {
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, R + 5, 0, Math.PI * 2);
+          ctx.strokeStyle = "#F7A41D";
+          ctx.lineWidth = 3;
+          ctx.setLineDash([5, 5]);
+          ctx.lineDashOffset = -t / 40;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, R, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS[i % COLORS.length];
+        ctx.fill();
+        ctx.lineWidth = isMe ? 4 : 2;
+        ctx.strokeStyle = out ? "#f87171" : isMe ? "#E8B84A" : "#ffffff";
+        ctx.stroke();
+        ctx.font = "17px serif";
+        ctx.fillText(info?.avatar ?? "❄", d.x, d.y + 1);
+        ctx.font = "bold 12px sans-serif";
+        ctx.fillStyle = isMe ? "#E8B84A" : "#ffffff";
+        ctx.fillText(isMe ? "Tú" : info?.name.split(" ")[0] ?? "", d.x, d.y - R - 10);
+        for (let hIdx = 0; hIdx < HP; hIdx++) {
+          ctx.beginPath();
+          ctx.arc(d.x - (HP - 1) * 4.5 + hIdx * 9, d.y + R + 8, 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = hIdx < hp ? "#f87171" : "rgba(255,255,255,0.25)";
+          ctx.fill();
+        }
+        // Barra de recarga del disparo
+        const cdMs = COOLDOWN * 1000;
+        const elapsed = isMe && n.myShotAt
+          ? Math.min(t - n.myShotAt, (since ?? cdMs / 10) * 10 + (t - n.snapAt))
+          : (since ?? cdMs / 10) * 10 + (t - n.snapAt);
+        const prog = Math.max(0, Math.min(1, elapsed / cdMs));
+        const bw = 30, bx0 = d.x - bw / 2, by0 = d.y + R + 14;
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        ctx.fillRect(bx0 - 1, by0 - 1, bw + 2, 6);
+        ctx.fillStyle = prog >= 1 ? "#4ade80" : "#7dd3fc";
+        ctx.fillRect(bx0, by0, bw * prog, 4);
+      }
+
+      // Bolas de nieve (extrapoladas desde la última foto del servidor)
+      const age = (t - n.snapAt) / 1000;
+      for (const b of s.b) {
+        const bx = b[1] + (b[3] / 100) * BALL_SPEED * age;
+        const by = b[2] + (b[4] / 100) * BALL_SPEED * age;
+        ctx.beginPath();
+        ctx.arc(bx, by, BALL_R + 1, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = "#7dd3fc";
+        ctx.shadowBlur = 10;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+      ctx.restore();
+
+      // Joystick virtual
+      const j = input.current.joy;
+      if (j) {
+        ctx.beginPath();
+        ctx.arc(j.ox, j.oy, JOY, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(j.cx, j.cy, 22, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255,255,255,0.35)";
+        ctx.fill();
+      }
+
+      if (t - hudAt > 200) {
+        hudAt = t;
+        setHud({
+          ph: s.ph, cd: s.cd, tl: s.tl,
+          alive: s.p.filter((p) => p[4] === 1).length,
+          total: s.p.length,
+          hp: mine ? mine[3] : 0,
+          meIn: !!mine,
+          meAlive: mine ? mine[4] === 1 : false,
+          outside: mine ? mine[5] === 1 : false,
+          shield: mine ? mine[6] ?? 0 : 0,
+          nova: mine ? mine[7] === 1 : false,
+        });
+        setResult((r) => (JSON.stringify(r) === JSON.stringify(s.w) ? r : s.w));
+      }
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projector]);
+
+  /* Joystick táctil: mitad izquierda mueve, mitad derecha lanza */
+  const local = (e: React.PointerEvent) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width };
+  };
+  const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!meId) return;
+    const p = local(e);
+    if (p.x < p.w * 0.55) {
+      input.current.joy = { id: e.pointerId, ox: p.x, oy: p.y, cx: p.x, cy: p.y };
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* sin captura */ }
+    } else shoot();
+  };
+  const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const j = input.current.joy;
+    if (!j || j.id !== e.pointerId) return;
+    const p = local(e);
+    let dx = p.x - j.ox, dy = p.y - j.oy;
+    const l = Math.hypot(dx, dy);
+    if (l > JOY) { dx = (dx / l) * JOY; dy = (dy / l) * JOY; }
+    j.cx = j.ox + dx;
+    j.cy = j.oy + dy;
+    input.current.jx = dx / JOY;
+    input.current.jy = dy / JOY;
+  };
+  const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const j = input.current.joy;
+    if (j && j.id === e.pointerId) { input.current.joy = null; input.current.jx = 0; input.current.jy = 0; }
+  };
+
+  const podium = result
+    ? [result.winner, result.second].map((id) => players.find((p) => p.id === id)).filter((p): p is Player => !!p)
+    : [];
+  const meDb = me ? players.find((p) => p.id === me.id) : undefined;
+
+  return (
+    <div ref={wrapRef} className="relative h-full w-full touch-none select-none overflow-hidden rounded-2xl bg-night">
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 h-full w-full touch-none"
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+      />
+
+      {/* HUD superior */}
+      <div className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-2 ${projector ? "text-2xl" : "text-sm"}`}>
+        <div className="flex items-center gap-1 rounded-full bg-black/50 px-3 py-1">
+          {me && hud.meIn ? (
+            Array.from({ length: HP }, (_, i) => (
+              <Heart key={i} className={`h-4 w-4 ${i < hud.hp ? "fill-red-400 text-red-400" : "text-white/30"}`} />
+            ))
+          ) : (
+            <span className="font-bold">❄️ Batalla de Nieve</span>
+          )}
+        </div>
+        <div className="rounded-full bg-black/50 px-3 py-1 font-bold">
+          {hud.ph === "warmup" && "Calentamiento"}
+          {hud.ph === "countdown" && "¡Prepárate!"}
+          {hud.ph === "playing" && (
+            <span className="inline-flex items-center gap-1">
+              <Timer className="h-4 w-4" /> {hud.tl > 0 ? `${hud.tl}s` : "¡Zona final!"}
+            </span>
+          )}
+          {hud.ph === "ended" && "¡Fin!"}
+        </div>
+        <div className="flex items-center gap-1 rounded-full bg-black/50 px-3 py-1 font-bold">
+          <Users className="h-4 w-4" /> {hud.alive}/{hud.total}
+        </div>
+      </div>
+
+      {/* Poder activo */}
+      {me && hud.meAlive && (hud.shield > 0 || hud.nova) && (
+        <div className="pointer-events-none absolute inset-x-0 top-11 flex justify-center gap-2 text-sm font-bold">
+          {hud.shield > 0 && <span className="animate-pop rounded-full bg-sky-500/80 px-3 py-1">🛡️ Escudo {hud.shield}s</span>}
+          {hud.nova && <span className="animate-pop rounded-full bg-ren-orange/90 px-3 py-1 text-night">💥 Ataque circular listo: ¡lanza!</span>}
+        </div>
+      )}
+
+      {/* Muertes recientes */}
+      <div className={`pointer-events-none absolute left-2 top-12 space-y-1 ${projector ? "text-lg" : "text-xs"}`}>
+        {feed.map((f) => (
+          <div key={f.id} className="animate-pop max-w-[85vw] truncate rounded-lg bg-black/55 px-2 py-1">{f.text}</div>
+        ))}
+      </div>
+
+      {/* Avisos centrales */}
+      {!connected && slow && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-night/90 p-6 text-center">
+          <WifiOff className="h-10 w-10 text-red-300" />
+          <p className="font-bold">No hay conexión con el servidor de la arena</p>
+          <p className="text-sm text-slate-400">Reintentando… (¿está corriendo <code>npm run arena</code>?)</p>
+        </div>
+      )}
+      {hud.ph === "countdown" && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-night/50">
+          <p className="text-xl font-bold text-xmas-gold">¡La batalla comienza en…!</p>
+          <div key={hud.cd} className="animate-count text-9xl font-black">{Math.max(1, hud.cd)}</div>
+        </div>
+      )}
+      {hud.ph === "warmup" && connected && (
+        <div className={`pointer-events-none absolute inset-x-0 ${projector ? "bottom-6 text-2xl" : "bottom-28 text-sm"} flex justify-center px-4`}>
+          <p className="rounded-xl bg-black/60 px-4 py-2 text-center">
+            🧤 Calentamiento: muévete y practica, aún no hay daño. Esperando al anfitrión…
+          </p>
+        </div>
+      )}
+      {me && hud.outside && hud.ph === "playing" && (
+        <div className="pointer-events-none absolute inset-x-0 top-24 flex justify-center">
+          <p className="animate-shake rounded-xl bg-xmas-red/90 px-4 py-2 font-bold">🥶 ¡Fuera de la zona! Vuelve al círculo</p>
+        </div>
+      )}
+      {me && hud.meIn && !hud.meAlive && hud.ph !== "ended" && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-4">
+          <div className="rounded-2xl border border-white/20 bg-slate-800/90 px-5 py-3 text-center">
+            <p className="text-lg font-extrabold">⛄ ¡Te convirtieron en muñeco de nieve!</p>
+            {meDb?.elimination_reason && <p className="text-sm text-slate-300">{meDb.elimination_reason}</p>}
+            <p className="text-xs text-slate-400">Sigue la batalla en vivo 👀</p>
+          </div>
+        </div>
+      )}
+      {me && !hud.meIn && hud.ph !== "warmup" && connected && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-4">
+          <p className="rounded-xl bg-black/60 px-4 py-2 text-center text-sm">Llegaste con la batalla empezada: ¡mírala en vivo! 👀</p>
+        </div>
+      )}
+      {hud.ph === "ended" && podium.length > 0 && (
+        <div className="absolute inset-0 flex items-center justify-center overflow-y-auto bg-night/85 p-4">
+          <Podium big={projector} winners={podium} title="🏆 ¡Último en pie!" subtitle="Ganadores de la Batalla de Nieve" />
+        </div>
+      )}
+
+      {/* Botón de lanzar */}
+      {me && hud.meAlive && (hud.ph === "warmup" || hud.ph === "playing") && (
+        <button
+          type="button"
+          aria-label="Lanzar bola de nieve"
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); shoot(); }}
+          className={`touch-manip absolute bottom-6 right-6 flex h-20 w-20 items-center justify-center rounded-full border-4 shadow-xl active:scale-90 ${hud.nova ? "animate-glow border-xmas-gold bg-ren-orange/90 shadow-ren-orange/50" : "border-white/70 bg-ren-blue/80 shadow-ren-blue/40"}`}
+        >
+          <Snowflake className="h-10 w-10" />
+        </button>
+      )}
+      {me && hud.meAlive && hud.ph === "warmup" && (
+        <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-slate-400">
+          Arrastra a la izquierda para moverte · toca a la derecha o ❄️ para lanzar · recoge 🎁 para poderes
+        </p>
+      )}
+    </div>
+  );
+}

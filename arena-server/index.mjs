@@ -359,6 +359,9 @@ wss.on("connection", (ws) => {
       if (l > 0.15) { p.fx = x / Math.max(l, 1e-6); p.fy = y / Math.max(l, 1e-6); const n = Math.hypot(p.fx, p.fy); p.fx /= n; p.fy /= n; }
       p.lastSeen = now();
     } else if (m.t === "f" && p) {
+      // Apuntado opcional (mouse o toque): dirección normalizada
+      const ax = Number(m.ax), ay = Number(m.ay), al = Math.hypot(ax, ay);
+      if (Number.isFinite(al) && al > 0.01) { p.fx = ax / al; p.fy = ay / al; }
       fire(p);
     } else if (m.t === "admin") {
       if (m.pin !== ADMIN_PIN) return send(ws, { t: "err", msg: "PIN incorrecto" });

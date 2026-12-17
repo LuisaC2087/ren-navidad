@@ -96,6 +96,35 @@ function drawGift(ctx: CanvasRenderingContext2D, x: number, y: number, t: number
   ctx.lineWidth = 2;
   ctx.strokeRect(x - s / 2, y - s / 2 + 4, s, s - 4);
 }
+/** Gorro de Papá Noel sobre un jugador. */
+function drawHat(ctx: CanvasRenderingContext2D, x: number, y: number, t: number) {
+  const top = y - R - 14, sway = Math.sin(t / 400) * 3;
+  ctx.beginPath();
+  ctx.moveTo(x - R * 0.8, y - R * 0.55);
+  ctx.quadraticCurveTo(x - 2, top - 4, x + 10 + sway, top + 2);
+  ctx.lineTo(x + R * 0.8, y - R * 0.55);
+  ctx.closePath();
+  ctx.fillStyle = "#C8102E";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(x, y - R * 0.55, R * 0.9, 4.5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x + 10 + sway, top + 2, 4, 0, Math.PI * 2);
+  ctx.fill();
+}
+/** Texto con contorno para leerse sobre la nieve. */
+function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, fill: string) {
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "rgba(15,23,42,0.85)";
+  ctx.lineJoin = "round";
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
+}
+// Copos que caen sobre la pantalla del juego
+const FLAKES = Array.from({ length: 70 }, (_, k) => ({ x: (k * 137.5) % 1, y: (k * 59.3) % 1, r: 1 + (k % 3), v: 0.03 + (k % 5) * 0.012 }));
 const JOY = 50;
 
 interface Props { players: Player[]; me?: Player; projector?: boolean; onChange?: () => void }
@@ -111,12 +140,15 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     myShotAt: 0,
     disp: new Map<number, { x: number; y: number }>(),
     self: { x: 0, y: 0, init: false },
+    cam: { sc: 1, ox: 0, oy: 0 },
   });
   const input = useRef({
     keys: new Set<string>(),
     jx: 0,
     jy: 0,
     joy: null as null | { id: number; ox: number; oy: number; cx: number; cy: number },
+    mouse: null as null | { x: number; y: number }, // posición del mouse en pantalla (computador)
+    held: false, // botón del mouse o espacio mantenido → disparo continuo
   });
   const [connected, setConnected] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -147,7 +179,21 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     const l = Math.hypot(x, y);
     return l > 1 ? { x: x / l, y: y / l } : { x, y };
   };
-  const shoot = () => { arenaSend({ t: "f" }); net.current.myShotAt = performance.now(); navigator.vibrate?.(10); };
+  /** Lanza una bola. Si hay un punto de pantalla (mouse/toque), apunta hacia él. */
+  const shoot = (aim?: { x: number; y: number } | null) => {
+    const n = net.current, now = performance.now();
+    if (now - n.myShotAt < COOLDOWN * 1000 + 40) return; // aún recargando (con margen por la red)
+    const msg: { t: string; ax?: number; ay?: number } = { t: "f" };
+    const target = aim ?? input.current.mouse;
+    if (target && n.self.init) {
+      const wx = (target.x - n.cam.ox) / n.cam.sc, wy = (target.y - n.cam.oy) / n.cam.sc;
+      msg.ax = +(wx - n.self.x).toFixed(1);
+      msg.ay = +(wy - n.self.y).toFixed(1);
+    }
+    arenaSend(msg);
+    n.myShotAt = now;
+    navigator.vibrate?.(10);
+  };
 
   /* Conexión */
   useEffect(() => {
@@ -177,14 +223,20 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     if (!meId) return;
     const down = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
-      if (k === " " || k === "enter") { e.preventDefault(); if (!e.repeat) shoot(); return; }
+      if (k === " " || k === "enter") { e.preventDefault(); input.current.held = true; shoot(); return; }
       if (k.startsWith("arrow")) e.preventDefault();
       input.current.keys.add(k);
     };
-    const up = (e: KeyboardEvent) => input.current.keys.delete(e.key.toLowerCase());
+    const up = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (k === " " || k === "enter") input.current.held = false;
+      input.current.keys.delete(k);
+    };
+    const blur = () => { input.current.keys.clear(); input.current.held = false; };
+    window.addEventListener("blur", blur);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
-    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); };
   }, [meId]);
 
   /* Envío de controles */
@@ -224,7 +276,10 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       const ctx = cv.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = "#070d1a";
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, "#0b1f3a");
+      sky.addColorStop(1, "#06281c");
+      ctx.fillStyle = sky;
       ctx.fillRect(0, 0, w, h);
 
       const n = net.current, s = n.snap;
@@ -277,20 +332,34 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         ox = (w - W * sc) / 2;
         oy = (h - H * sc) / 2;
       }
+      n.cam = { sc, ox, oy };
+      // Disparo continuo mientras se mantiene el botón/espacio
+      if (input.current.held && mine && mine[4] === 1) shoot();
       ctx.save();
       ctx.translate(ox, oy);
       ctx.scale(sc, sc);
 
-      // Mapa nevado
-      const grad = ctx.createLinearGradient(0, 0, W, H);
-      grad.addColorStop(0, "#132a4f");
-      grad.addColorStop(1, "#0e1f3d");
+      // Suelo de nieve con montículos y destellos
+      const grad = ctx.createRadialGradient(W / 2, H / 2, 50, W / 2, H / 2, Math.hypot(W, H) / 2);
+      grad.addColorStop(0, "#f4f9ff");
+      grad.addColorStop(1, "#cfe0f1");
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, W, H);
-      ctx.strokeStyle = "rgba(255,255,255,0.05)";
-      ctx.lineWidth = 2;
-      for (let gx = 100; gx < W; gx += 100) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
-      for (let gy = 100; gy < H; gy += 100) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+      for (let k = 0; k < (W * H) / 60000; k++) {
+        const sx = (k * 373.7) % W, sy = (k * 211.3 + (k % 7) * 97) % H;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, 60 + (k % 5) * 18, 18 + (k % 3) * 6, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(160,190,220,0.18)";
+        ctx.fill();
+      }
+      ctx.fillStyle = "rgba(255,255,255,0.9)";
+      for (let k = 0; k < (W * H) / 9000; k++) {
+        const sx = (k * 97.13) % W, sy = (k * 53.71 + k * k * 0.37) % H;
+        const tw = 0.5 + 0.5 * Math.sin(t / 500 + k);
+        ctx.globalAlpha = tw;
+        ctx.fillRect(sx, sy, 2.5, 2.5);
+      }
+      ctx.globalAlpha = 1;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
 
@@ -303,21 +372,26 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       ctx.beginPath();
       ctx.rect(0, 0, W, H);
       ctx.arc(W / 2, H / 2, zr, 0, Math.PI * 2, true);
-      ctx.fillStyle = "rgba(200,16,46,0.28)";
+      ctx.fillStyle = "rgba(30,64,120,0.35)";
       ctx.fill("evenodd");
       ctx.beginPath();
       ctx.arc(W / 2, H / 2, zr, 0, Math.PI * 2);
-      ctx.strokeStyle = "#7dd3fc";
-      ctx.lineWidth = 4;
-      ctx.setLineDash([18, 12]);
+      ctx.strokeStyle = "#C8102E";
+      ctx.lineWidth = 6;
+      ctx.setLineDash([22, 14]);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
 
       // Borde del mapa
-      ctx.strokeStyle = "#E8B84A";
-      ctx.lineWidth = 8;
+      // Borde de bastón de caramelo
+      ctx.lineWidth = 16;
+      ctx.strokeStyle = "#ffffff";
       ctx.strokeRect(0, 0, W, H);
+      ctx.strokeStyle = "#C8102E";
+      ctx.setLineDash([26, 26]);
+      ctx.strokeRect(0, 0, W, H);
+      ctx.setLineDash([]);
 
       // Árboles (bloquean bolas y jugadores)
       TREES.forEach(([tx, ty], k) => drawTree(ctx, tx, ty, t, k));
@@ -336,8 +410,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         ctx.fillText("⛄", d.x, d.y);
         if (info) {
           ctx.font = "bold 12px sans-serif";
-          ctx.fillStyle = "rgba(255,255,255,0.55)";
-          ctx.fillText(info.name.split(" ")[0], d.x, d.y + 28);
+          label(ctx, info.name.split(" ")[0], d.x, d.y + 28, "rgba(255,255,255,0.75)");
         }
       }
 
@@ -367,18 +440,29 @@ export default function Arena({ players, me, projector, onChange }: Props) {
           ctx.stroke();
           ctx.setLineDash([]);
         }
+        // sombra en la nieve
+        ctx.beginPath();
+        ctx.ellipse(d.x, d.y + R - 2, R * 0.95, R * 0.35, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(40,70,110,0.25)";
+        ctx.fill();
+        if (isMe) {
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, R + 6, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(232,184,74,0.35)";
+          ctx.fill();
+        }
         ctx.beginPath();
         ctx.arc(d.x, d.y, R, 0, Math.PI * 2);
         ctx.fillStyle = COLORS[i % COLORS.length];
         ctx.fill();
-        ctx.lineWidth = isMe ? 4 : 2;
-        ctx.strokeStyle = out ? "#f87171" : isMe ? "#E8B84A" : "#ffffff";
+        ctx.lineWidth = isMe ? 4 : 3;
+        ctx.strokeStyle = out ? "#60a5fa" : isMe ? "#E8B84A" : "#ffffff";
         ctx.stroke();
         ctx.font = "17px serif";
-        ctx.fillText(info?.avatar ?? "❄", d.x, d.y + 1);
-        ctx.font = "bold 12px sans-serif";
-        ctx.fillStyle = isMe ? "#E8B84A" : "#ffffff";
-        ctx.fillText(isMe ? "Tú" : info?.name.split(" ")[0] ?? "", d.x, d.y - R - 10);
+        ctx.fillText(info?.avatar ?? "❄", d.x, d.y + 2);
+        drawHat(ctx, d.x, d.y, t + i * 300);
+        ctx.font = "bold 13px sans-serif";
+        label(ctx, isMe ? "Tú" : info?.name.split(" ")[0] ?? "", d.x, d.y - R - 22, isMe ? "#E8B84A" : "#ffffff");
         for (let hIdx = 0; hIdx < HP; hIdx++) {
           ctx.beginPath();
           ctx.arc(d.x - (HP - 1) * 4.5 + hIdx * 9, d.y + R + 8, 3.2, 0, Math.PI * 2);
@@ -404,14 +488,60 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         const bx = b[1] + (b[3] / 100) * BALL_SPEED * age;
         const by = b[2] + (b[4] / 100) * BALL_SPEED * age;
         ctx.beginPath();
-        ctx.arc(bx, by, BALL_R + 1, 0, Math.PI * 2);
-        ctx.fillStyle = "#ffffff";
-        ctx.shadowColor = "#7dd3fc";
-        ctx.shadowBlur = 10;
+        ctx.ellipse(bx, by + 8, BALL_R, BALL_R * 0.4, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(40,70,110,0.25)";
         ctx.fill();
-        ctx.shadowBlur = 0;
+        ctx.beginPath();
+        ctx.arc(bx, by, BALL_R + 1.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#94b4d4";
+        ctx.stroke();
+      }
+      // Línea de puntería hacia el mouse
+      const mouse = input.current.mouse;
+      if (mouse && mine && mine[4] === 1 && self.init) {
+        const wx = (mouse.x - ox) / sc, wy = (mouse.y - oy) / sc;
+        const dx = wx - self.x, dy = wy - self.y, l = Math.hypot(dx, dy) || 1;
+        ctx.beginPath();
+        ctx.moveTo(self.x + (dx / l) * (R + 6), self.y + (dy / l) * (R + 6));
+        ctx.lineTo(self.x + (dx / l) * Math.min(l, 260), self.y + (dy / l) * Math.min(l, 260));
+        ctx.strokeStyle = "rgba(200,16,46,0.55)";
+        ctx.lineWidth = 3;
+        ctx.setLineDash([8, 8]);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
       ctx.restore();
+
+      // Nieve cayendo
+      ctx.fillStyle = "rgba(255,255,255,0.75)";
+      for (const f of FLAKES) {
+        const fy = ((f.y + (t / 1000) * f.v) % 1) * h;
+        const fx = ((f.x + Math.sin(t / 2000 + f.y * 10) * 0.02 + 1) % 1) * w;
+        ctx.beginPath();
+        ctx.arc(fx, fy, f.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Mira del mouse
+      if (mouse && mine && mine[4] === 1) {
+        const ready = performance.now() - n.myShotAt >= COOLDOWN * 1000;
+        ctx.strokeStyle = ready ? "#C8102E" : "rgba(100,116,139,0.9)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(mouse.x, mouse.y, 11, 0, Math.PI * 2);
+        ctx.moveTo(mouse.x - 17, mouse.y); ctx.lineTo(mouse.x - 6, mouse.y);
+        ctx.moveTo(mouse.x + 6, mouse.y); ctx.lineTo(mouse.x + 17, mouse.y);
+        ctx.moveTo(mouse.x, mouse.y - 17); ctx.lineTo(mouse.x, mouse.y - 6);
+        ctx.moveTo(mouse.x, mouse.y + 6); ctx.lineTo(mouse.x, mouse.y + 17);
+        ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(mouse.x, mouse.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       // Joystick virtual
       const j = input.current.joy;
@@ -456,12 +586,19 @@ export default function Arena({ players, me, projector, onChange }: Props) {
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!meId) return;
     const p = local(e);
+    if (e.pointerType === "mouse") {
+      // Computador: el mouse apunta y dispara; nunca crea joystick
+      input.current.mouse = { x: p.x, y: p.y };
+      if (e.button === 0) { input.current.held = true; shoot(); }
+      return;
+    }
     if (p.x < p.w * 0.55) {
       input.current.joy = { id: e.pointerId, ox: p.x, oy: p.y, cx: p.x, cy: p.y };
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* sin captura */ }
-    } else shoot();
+    } else shoot({ x: p.x, y: p.y }); // toque a la derecha: lanza hacia ese punto
   };
   const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === "mouse") { const p = local(e); input.current.mouse = { x: p.x, y: p.y }; return; }
     const j = input.current.joy;
     if (!j || j.id !== e.pointerId) return;
     const p = local(e);
@@ -474,6 +611,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     input.current.jy = dy / JOY;
   };
   const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === "mouse") { input.current.held = false; return; }
     const j = input.current.joy;
     if (j && j.id === e.pointerId) { input.current.joy = null; input.current.jx = 0; input.current.jy = 0; }
   };
@@ -492,20 +630,23 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
+        onPointerLeave={(e) => { if (e.pointerType === "mouse") input.current.held = false; }}
+        onContextMenu={(e) => e.preventDefault()}
+        style={{ cursor: me ? "none" : "default" }}
       />
 
       {/* HUD superior */}
       <div className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-2 ${projector ? "text-2xl" : "text-sm"}`}>
-        <div className="flex items-center gap-1 rounded-full bg-black/50 px-3 py-1">
+        <div className="flex items-center gap-1 rounded-full border-2 border-white/80 bg-xmas-red/90 px-3 py-1 shadow-lg">
           {me && hud.meIn ? (
             Array.from({ length: HP }, (_, i) => (
-              <Heart key={i} className={`h-4 w-4 ${i < hud.hp ? "fill-red-400 text-red-400" : "text-white/30"}`} />
+              <Heart key={i} className={`h-4 w-4 ${i < hud.hp ? "fill-white text-white" : "text-white/35"}`} />
             ))
           ) : (
             <span className="font-bold">❄️ Batalla de Nieve</span>
           )}
         </div>
-        <div className="rounded-full bg-black/50 px-3 py-1 font-bold">
+        <div className="rounded-full border-2 border-white/80 bg-xmas-red/90 px-3 py-1 shadow-lg font-bold">
           {hud.ph === "warmup" && "Calentamiento"}
           {hud.ph === "countdown" && "¡Prepárate!"}
           {hud.ph === "playing" && (
@@ -515,7 +656,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
           )}
           {hud.ph === "ended" && "¡Fin!"}
         </div>
-        <div className="flex items-center gap-1 rounded-full bg-black/50 px-3 py-1 font-bold">
+        <div className="flex items-center gap-1 rounded-full border-2 border-white/80 bg-xmas-red/90 px-3 py-1 shadow-lg font-bold">
           <Users className="h-4 w-4" /> {hud.alive}/{hud.total}
         </div>
       </div>
@@ -586,15 +727,15 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         <button
           type="button"
           aria-label="Lanzar bola de nieve"
-          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); shoot(); }}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); shoot(null); }}
           className={`touch-manip absolute bottom-6 right-6 flex h-20 w-20 items-center justify-center rounded-full border-4 shadow-xl active:scale-90 ${hud.nova ? "animate-glow border-xmas-gold bg-ren-orange/90 shadow-ren-orange/50" : "border-white/70 bg-ren-blue/80 shadow-ren-blue/40"}`}
         >
           <Snowflake className="h-10 w-10" />
         </button>
       )}
       {me && hud.meAlive && hud.ph === "warmup" && (
-        <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-slate-400">
-          Arrastra a la izquierda para moverte · toca a la derecha o ❄️ para lanzar · recoge 🎁 para poderes
+        <p className="pointer-events-none absolute bottom-2 left-3 right-28 rounded-lg bg-night/70 px-2 py-1 text-[11px] text-slate-200">
+          📱 Arrastra a la izquierda para moverte · toca a la derecha para lanzar hacia ahí · 💻 WASD para moverte, apunta con el mouse y mantén clic (o espacio) para lanzar · 🎁 = poderes
         </p>
       )}
     </div>

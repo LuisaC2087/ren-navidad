@@ -692,8 +692,9 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         }
         // Barra de recarga del disparo
         const cdMs = COOLDOWN * 1000;
-        const elapsed = isMe && n.myShotAt
-          ? Math.min(t - n.myShotAt, (since ?? cdMs / 10) * 10 + (t - n.snapAt))
+        // Tu barra usa solo tu propio disparo (la confirmación del servidor llega tarde y la hacía recargar dos veces)
+        const elapsed = isMe
+          ? (n.myShotAt ? t - n.myShotAt : cdMs)
           : (since ?? cdMs / 10) * 10 + (t - n.snapAt);
         const prog = Math.max(0, Math.min(1, elapsed / cdMs));
         const bw = 30, bx0 = d.x - bw / 2, by0 = d.y + R + 14;

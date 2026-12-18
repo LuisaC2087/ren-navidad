@@ -298,6 +298,8 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     self: { x: 0, y: 0, init: false },
     cam: { sc: 1, ox: 0, oy: 0 },
     enemyDisp: [] as { x: number; y: number }[],
+    myBalls: [] as { x0: number; y0: number; dx: number; dy: number; at: number; sid: number; seen: boolean }[], // tus bolas, dibujadas al instante
+    face: { x: 1, y: 0 }, // última dirección de movimiento
     hist: [] as Hist[], // últimas fotos para interpolar entre dos
     offs: [] as number[], // diferencia reloj local - reloj del servidor
   });
@@ -346,12 +348,23 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     const msg: { t: string; ax?: number; ay?: number; px?: number; py?: number } = { t: "f" };
     if (n.self.init) { msg.px = Math.round(n.self.x); msg.py = Math.round(n.self.y); } // la bola sale de tu personaje
     const target = aim ?? input.current.mouse;
+    let dx = n.face.x, dy = n.face.y;
     if (target && n.self.init) {
       const wx = (target.x - n.cam.ox) / n.cam.sc, wy = (target.y - n.cam.oy) / n.cam.sc;
-      msg.ax = +(wx - n.self.x).toFixed(1);
-      msg.ay = +(wy - n.self.y).toFixed(1);
+      const l = Math.hypot(wx - n.self.x, wy - n.self.y);
+      if (l > 0.01) { dx = (wx - n.self.x) / l; dy = (wy - n.self.y) / l; }
     }
+    msg.ax = +(dx * 100).toFixed(1);
+    msg.ay = +(dy * 100).toFixed(1);
     arenaSend(msg);
+    // Se dibuja ya mismo desde tu personaje; luego se empareja con la bola del servidor
+    const mineSnap = n.snap?.p.find((q) => q[0] === n.myIdx);
+    if (n.self.init && mineSnap && mineSnap[4] === 1 && (n.snap?.ph === "warmup" || n.snap?.ph === "playing")) {
+      const dirs: [number, number][] = mineSnap[7] === 1
+        ? Array.from({ length: 12 }, (_, q) => [Math.cos((q / 12) * Math.PI * 2), Math.sin((q / 12) * Math.PI * 2)])
+        : [[dx, dy]];
+      for (const [ddx, ddy] of dirs) n.myBalls.push({ x0: n.self.x, y0: n.self.y, dx: ddx, dy: ddy, at: now, sid: -1, seen: false });
+    }
     n.myShotAt = now;
     navigator.vibrate?.(10);
   };
@@ -416,6 +429,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     let last = "", lastAt = 0;
     const t = setInterval(() => {
       const v = moveVec();
+      if (v.x !== 0 || v.y !== 0) { const l = Math.hypot(v.x, v.y); net.current.face = { x: v.x / l, y: v.y / l }; }
       const s = `${v.x.toFixed(2)},${v.y.toFixed(2)}`;
       const now = performance.now();
       if (s !== last || now - lastAt > 1000) {
@@ -695,9 +709,31 @@ export default function Arena({ players, me, projector, onChange }: Props) {
 
       // Bolas de nieve (extrapoladas desde la última foto del servidor)
       const age = (t - n.snapAt) / 1000;
+      const ballAt: [number, number][] = [];
+      // Tus bolas: se emparejan con las del servidor (en orden) y se dibujan desde donde las lanzaste
+      const serverIds = new Set(s.b.map((b) => b[0]));
       for (const b of s.b) {
-        const bx = b[1] + (b[3] / 100) * BALL_SPEED * age;
-        const by = b[2] + (b[4] / 100) * BALL_SPEED * age;
+        if (b[5] !== n.myIdx || n.myBalls.some((m) => m.sid === b[0])) continue;
+        const free = n.myBalls.find((m) => m.sid === -1 && Math.abs(m.dx * 100 - b[3]) < 8 && Math.abs(m.dy * 100 - b[4]) < 8);
+        if (free) free.sid = b[0];
+      }
+      const OFF = R + BALL_R + 2;
+      n.myBalls = n.myBalls.filter((m) => {
+        const el = (t - m.at) / 1000;
+        if (el > 0.8) return false;
+        if (m.sid !== -1) { if (serverIds.has(m.sid)) m.seen = true; else if (m.seen) return false; } // el servidor dice que pegó
+        else if (el > 0.5) return false; // el servidor no la aceptó
+        const bx = m.x0 + m.dx * (OFF + BALL_SPEED * el), by = m.y0 + m.dy * (OFF + BALL_SPEED * el);
+        if (bx < 0 || by < 0 || bx > W || by > H) return false;
+        if (TREES.some(([tx, ty]) => Math.hypot(bx - tx, by - ty) < TREE_R + BALL_R)) return false;
+        ballAt.push([bx, by]);
+        return true;
+      });
+      for (const b of s.b) {
+        if (b[5] === n.myIdx && n.myBalls.some((m) => m.sid === b[0] || m.sid === -1)) continue;
+        ballAt.push([b[1] + (b[3] / 100) * BALL_SPEED * age, b[2] + (b[4] / 100) * BALL_SPEED * age]);
+      }
+      for (const [bx, by] of ballAt) {
         if (!vis(bx, by)) continue;
         ctx.beginPath();
         ctx.ellipse(bx, by + 8, BALL_R, BALL_R * 0.4, 0, 0, Math.PI * 2);

@@ -399,7 +399,7 @@ function snapshot() {
       Math.min(Math.round(C.COOLDOWN * 100), Math.round((t - (p.lastShot || 0)) * 100)), // recarga (centésimas)
     ]),
     g: g.gifts.map((x) => [x.id, Math.round(x.x), Math.round(x.y)]),
-    b: g.balls.map((b) => [b.id, Math.round(b.x), Math.round(b.y), Math.round(b.dx * 100), Math.round(b.dy * 100)]),
+    b: g.balls.map((b) => [b.id, Math.round(b.x), Math.round(b.y), Math.round(b.dx * 100), Math.round(b.dy * 100), g.players.get(b.o)?.i ?? -1]),
     w: g.result,
   });
 }

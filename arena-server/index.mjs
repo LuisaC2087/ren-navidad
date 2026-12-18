@@ -318,12 +318,14 @@ const http = createServer((req, res) => {
     tickMsProm: +stats.tickMs.toFixed(2),
     tickMsMax: +stats.tickMax.toFixed(2),
     salidaKBs: Math.round(stats.bytes / 1024 / secs),
+    maxJugadores: MAX_PLAYERS, rechazados: stats.rechazados || 0,
     memMB: Math.round(process.memoryUsage().rss / 1048576),
   };
   if (req.url === "/stats/reset") { stats.bytes = 0; stats.tickMax = 0; stats.since = Date.now(); }
   res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" });
   res.end(JSON.stringify(body));
 });
+const MAX_PLAYERS = Number(process.env.MAX_PLAYERS) || 120;
 const wss = new WebSocketServer({ server: http, maxPayload: 4096 });
 
 wss.on("connection", (ws) => {
@@ -336,6 +338,10 @@ wss.on("connection", (ws) => {
     if (m.t === "join" && typeof m.id === "string" && m.id.length < 64) {
       let q = g.players.get(m.id);
       if (!q) {
+        // Límite de jugadores: los que llegan tarde quedan como espectadores
+        let activos = 0;
+        for (const x of g.players.values()) if (x.connected) activos++;
+        if (activos >= MAX_PLAYERS) { stats.rechazados = (stats.rechazados || 0) + 1; return send(ws, { t: "full", max: MAX_PLAYERS }); }
         q = {
           id: m.id, i: g.nextIdx++, name: String(m.name || "Jugador").slice(0, 40), avatar: String(m.avatar || "🎅").slice(0, 8),
           hp: C.HP, alive: g.phase === "warmup" || g.phase === "countdown",

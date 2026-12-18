@@ -152,6 +152,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
   });
   const [connected, setConnected] = useState(false);
   const [slow, setSlow] = useState(false);
+  const [full, setFull] = useState(0);
   const [hud, setHud] = useState<Hud>({ ph: "warmup", cd: 0, tl: 0, alive: 0, total: 0, hp: HP, meIn: false, meAlive: false, outside: false, shield: 0, nova: false });
   const [result, setResult] = useState<Snap["w"]>(null);
   const [feed, setFeed] = useState<{ id: number; text: string }[]>([]);
@@ -205,6 +206,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       if (m.t === "close") { setConnected(false); return; }
       setConnected(true);
       if (m.t === "open") return;
+      else if (m.t === "full") setFull(m.max as number);
       else if (m.t === "you") { n.myIdx = m.i; n.self.init = false; }
       else if (m.t === "r") n.roster = new Map(m.l.map((x: [number, string, string, string]) => [x[0], { id: x[1], name: x[2], avatar: x[3] }]));
       else if (m.t === "s") { n.snap = m; n.snapAt = performance.now(); }
@@ -677,6 +679,11 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       </div>
 
       {/* Avisos centrales */}
+      {full > 0 && (
+        <div className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-xl border-2 border-white/80 bg-xmas-red/90 px-4 py-2 text-center text-sm font-bold shadow-lg">
+          La arena está llena ({full} jugadores). Estás mirando como espectador.
+        </div>
+      )}
       {!connected && slow && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-night/90 p-6 text-center">
           <WifiOff className="h-10 w-10 text-red-300" />

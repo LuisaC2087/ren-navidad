@@ -155,14 +155,14 @@ function freeze(p, reason) {
   broadcast({ t: "k", msg: `⛄ ${p.name.split(" ")[0]}: ${reason}` });
 }
 
-function fire(p) {
+function fire(p, ox = p.x, oy = p.y) {
   const t = now();
   if (!p.alive || (g.phase !== "warmup" && g.phase !== "playing")) return;
   if (t - p.lastShot < C.COOLDOWN) return;
   p.lastShot = t;
   const off = C.R + C.BALL_R + 2;
   const shot = (dx, dy) =>
-    g.balls.push({ id: g.nextBall++, o: p.id, sx: p.x + dx * off, sy: p.y + dy * off, x: p.x, y: p.y, dx, dy, t0: t });
+    g.balls.push({ id: g.nextBall++, o: p.id, sx: ox + dx * off, sy: oy + dy * off, x: ox, y: oy, dx, dy, t0: t });
   if (p.nova) {
     p.nova = false;
     for (let k = 0; k < C.NOVA_BALLS; k++) {
@@ -471,7 +471,12 @@ wss.on("connection", (ws) => {
       // Apuntado opcional (mouse o toque): dirección normalizada
       const ax = Number(m.ax), ay = Number(m.ay), al = Math.hypot(ax, ay);
       if (Number.isFinite(al) && al > 0.01) { p.fx = ax / al; p.fy = ay / al; }
-      fire(p);
+      // La bola sale de donde el jugador ve a su personaje (el servidor lo tiene un poco atrasado),
+      // siempre que esté cerca de la posición real, para que no se pueda hacer trampa.
+      const px = Number(m.px), py = Number(m.py);
+      const ok = Number.isFinite(px) && Number.isFinite(py) && Math.hypot(px - p.x, py - p.y) < 160
+        && px >= 0 && py >= 0 && px <= C.W && py <= C.H && !inTree(px, py, 0);
+      fire(p, ok ? px : p.x, ok ? py : p.y);
     } else if (m.t === "admin") {
       if (m.pin !== ADMIN_PIN) return send(ws, { t: "err", msg: "PIN incorrecto" });
       if (m.cmd === "start") {

@@ -343,7 +343,8 @@ export default function Arena({ players, me, projector, onChange }: Props) {
   const shoot = (aim?: { x: number; y: number } | null) => {
     const n = net.current, now = performance.now();
     if (now - n.myShotAt < COOLDOWN * 1000 + 40) return; // aún recargando (con margen por la red)
-    const msg: { t: string; ax?: number; ay?: number } = { t: "f" };
+    const msg: { t: string; ax?: number; ay?: number; px?: number; py?: number } = { t: "f" };
+    if (n.self.init) { msg.px = Math.round(n.self.x); msg.py = Math.round(n.self.y); } // la bola sale de tu personaje
     const target = aim ?? input.current.mouse;
     if (target && n.self.init) {
       const wx = (target.x - n.cam.ox) / n.cam.sc, wy = (target.y - n.cam.oy) / n.cam.sc;

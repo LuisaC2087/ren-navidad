@@ -299,7 +299,8 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     cam: { sc: 1, ox: 0, oy: 0 },
     enemyDisp: [] as { x: number; y: number }[],
     myBalls: [] as { x0: number; y0: number; dx: number; dy: number; vx: number; vy: number; at: number; sid: number; seen: boolean }[], // tus bolas, dibujadas al instante
-    face: { x: 1, y: 0 }, // última dirección de movimiento
+    face: { x: 1, y: 0 },
+    stopAt: 0, // cuándo soltaste las teclas // última dirección de movimiento
     hist: [] as Hist[], // últimas fotos para interpolar entre dos
     offs: [] as number[], // diferencia reloj local - reloj del servidor
   });
@@ -433,8 +434,12 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       if (v.x !== 0 || v.y !== 0) { const l = Math.hypot(v.x, v.y); net.current.face = { x: v.x / l, y: v.y / l }; }
       const s = `${v.x.toFixed(2)},${v.y.toFixed(2)}`;
       const now = performance.now();
-      if (s !== last || now - lastAt > 1000) {
-        arenaSend({ t: "in", x: +v.x.toFixed(2), y: +v.y.toFixed(2) });
+      const moving = v.x !== 0 || v.y !== 0;
+      if (s !== last && !moving) net.current.stopAt = now;
+      // En movimiento se envía cada 50 ms con la posición; quieto, solo al cambiar o cada segundo
+      if (s !== last || moving || now - lastAt > 1000) {
+        const me2 = net.current.self;
+        arenaSend({ t: "in", x: +v.x.toFixed(2), y: +v.y.toFixed(2), ...(me2.init ? { px: Math.round(me2.x), py: Math.round(me2.y) } : {}) });
         last = s;
         lastAt = now;
       }
@@ -521,7 +526,8 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         const ex = x - self.x, ey = y - self.y, err = Math.hypot(ex, ey);
         const moving = alive && (s.ph === "warmup" || s.ph === "playing") && (moveVec().x !== 0 || moveVec().y !== 0);
         if (err > 260 || !alive) { self.x = x; self.y = y; }
-        else if (!moving) { const c = Math.min(1, dt * 6); self.x += ex * c; self.y += ey * c; }
+        // Al frenar, las fotos que llegan aún traen posiciones viejas: se espera a que el servidor se ponga al día
+        else if (!moving && t - n.stopAt > 450 && err > 4) { const c = Math.min(1, dt * 4); self.x += ex * c; self.y += ey * c; }
         else if (err > 120) { const c = Math.min(1, dt * 1.5); self.x += ex * c; self.y += ey * c; }
       }
 

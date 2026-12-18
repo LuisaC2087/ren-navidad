@@ -465,6 +465,13 @@ wss.on("connection", (ws) => {
       const l = Math.hypot(x, y);
       if (l > 1) { x /= l; y /= l; }
       p.mx = x; p.my = y;
+      // Posición que el jugador ve en su pantalla: se acepta si está cerca (evita rebotes al frenar)
+      const px = Number(m.px), py = Number(m.py);
+      if (p.alive && (g.phase === "warmup" || g.phase === "playing") && Number.isFinite(px) && Number.isFinite(py)
+        && Math.hypot(px - p.x, py - p.y) < 100) {
+        p.x = clamp(px, C.R, C.W - C.R); p.y = clamp(py, C.R, C.H - C.R);
+        pushOutOfTrees(p);
+      }
       if (l > 0.15) { p.fx = x / Math.max(l, 1e-6); p.fy = y / Math.max(l, 1e-6); const n = Math.hypot(p.fx, p.fy); p.fx /= n; p.fy /= n; }
       p.lastSeen = now();
     } else if (m.t === "f" && p) {

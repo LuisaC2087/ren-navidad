@@ -315,9 +315,13 @@ export default function Arena({ players, me, projector, onChange }: Props) {
             if (dd < min && dd > 0.01) { self.x = tx + (dx * min) / dd; self.y = ty + (dy * min) / dd; }
           }
         }
-        const ex = x - self.x, ey = y - self.y;
-        if (Math.hypot(ex, ey) > 90) { self.x = x; self.y = y; }
-        else { const c = Math.min(1, dt * 3); self.x += ex * c; self.y += ey * c; }
+        // La foto del servidor llega con retraso: mientras te mueves se confía en la predicción
+        // (misma física que el servidor) y solo se corrige suave al quedarte quieto.
+        const ex = x - self.x, ey = y - self.y, err = Math.hypot(ex, ey);
+        const moving = alive && (s.ph === "warmup" || s.ph === "playing") && (moveVec().x !== 0 || moveVec().y !== 0);
+        if (err > 260 || !alive) { self.x = x; self.y = y; }
+        else if (!moving) { const c = Math.min(1, dt * 6); self.x += ex * c; self.y += ey * c; }
+        else if (err > 120) { const c = Math.min(1, dt * 1.5); self.x += ex * c; self.y += ey * c; }
       }
 
       // Cámara

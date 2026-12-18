@@ -18,7 +18,7 @@ const C = {
   W: 2000, H: 1250, R: 16, SPEED: 230,
   BALL_SPEED: 620, BALL_LIFE: 0.8, BALL_R: 6, COOLDOWN: 0.45,
   HP: 5, INVULN: 0.6, GRACE: 3, MIN_ZONE: 140, FINAL: 30,
-  COUNTDOWN: 5, DISCONNECT: 15, TICK: 30, SNAP: 10,
+  COUNTDOWN: 5, DISCONNECT: 15, TICK: 60, SNAP: 20,
   // Regalos con poderes
   GIFT_EVERY: 7, GIFT_MAX: 3, GIFT_R: 14, SHIELD: 5, NOVA_BALLS: 12,
 };
@@ -384,6 +384,7 @@ function snapshot() {
   }
   broadcast({
     t: "s",
+    ts: Math.round(simMs), // hora de simulación (ms) para que el cliente interpole parejo
     ph: g.phase,
     mp: [C.W, C.H],
     lv: g.level,
@@ -490,14 +491,24 @@ wss.on("connection", (ws) => {
 });
 
 applyMap(0, true);
+// Paso fijo de 60/s; las fotos salen del mismo bucle cada 3 pasos (20/s) o cada 6 con más de 40 jugadores,
+// así cada foto avanza siempre lo mismo y el movimiento se ve parejo.
+let simMs = 0, nTick = 0, lastReal = performance.now();
 setInterval(() => {
-  const a = performance.now();
-  tick();
-  const ms = performance.now() - a;
-  stats.tickMs = stats.tickMs * 0.95 + ms * 0.05;
-  stats.tickMax = Math.max(stats.tickMax, ms);
-}, 1000 / C.TICK);
-// Fotos a 20/s con pocos jugadores (más fluido) y a 10/s con muchos (menos datos)
-let snapN = 0;
-setInterval(() => { snapN++; if (connectedCount() <= 40 || snapN % 2 === 0) snapshot(); }, 1000 / 20);
+  const nowMs = performance.now();
+  let steps = Math.min(5, Math.round((nowMs - lastReal) / (1000 / C.TICK)));
+  if (steps <= 0) return;
+  lastReal += steps * (1000 / C.TICK);
+  if (nowMs - lastReal > 200) lastReal = nowMs; // si el servidor se atrasó mucho, no intenta recuperar todo
+  while (steps-- > 0) {
+    const a = performance.now();
+    tick();
+    const ms = performance.now() - a;
+    stats.tickMs = stats.tickMs * 0.95 + ms * 0.05;
+    stats.tickMax = Math.max(stats.tickMax, ms);
+    simMs += 1000 / C.TICK;
+    nTick++;
+    if (nTick % (connectedCount() <= 40 ? 3 : 6) === 0) snapshot();
+  }
+}, 1000 / C.TICK / 2);
 http.listen(PORT, () => console.log(`❄️  Arena ren® escuchando en el puerto ${PORT}`));

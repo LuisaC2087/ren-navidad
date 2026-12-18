@@ -22,7 +22,9 @@ interface Snap {
   lv?: number; // nivel 1..3
   tg?: number; // al quedar estos, se pasa de nivel
   e?: number[][]; // Yetis [x, y, aturdido]
+  ts?: number; // hora de simulación del servidor (ms)
 }
+interface Hist { ts: number; p: Map<number, [number, number]>; e: number[][] }
 interface Hud { ph: Phase; cd: number; tl: number; alive: number; total: number; hp: number; meIn: boolean; meAlive: boolean; outside: boolean; shield: number; nova: boolean; lv: number; tg: number }
 
 const COLORS = ["#7B2FBE", "#1E9BF0", "#F7A41D", "#C8102E", "#16a34a", "#E8B84A", "#db2777", "#0d9488", "#4f46e5", "#ea580c"];
@@ -296,6 +298,8 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     self: { x: 0, y: 0, init: false },
     cam: { sc: 1, ox: 0, oy: 0 },
     enemyDisp: [] as { x: number; y: number }[],
+    hist: [] as Hist[], // últimas fotos para interpolar entre dos
+    offs: [] as number[], // diferencia reloj local - reloj del servidor
   });
   const input = useRef({
     keys: new Set<string>(),
@@ -364,7 +368,16 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       else if (m.t === "full") setFull(m.max as number);
       else if (m.t === "you") { n.myIdx = m.i; n.self.init = false; }
       else if (m.t === "r") n.roster = new Map(m.l.map((x: [number, string, string, string]) => [x[0], { id: x[1], name: x[2], avatar: x[3] }]));
-      else if (m.t === "s") { n.snap = m; n.snapAt = performance.now(); }
+      else if (m.t === "s") {
+        n.snap = m; n.snapAt = performance.now();
+        if (typeof m.ts === "number") {
+          if (n.hist.length && m.ts < n.hist[n.hist.length - 1].ts) { n.hist = []; n.offs = []; } // el servidor se reinició
+          n.hist.push({ ts: m.ts, p: new Map(m.p.map((q: number[]) => [q[0], [q[1], q[2]]])), e: m.e ?? [] });
+          if (n.hist.length > 30) n.hist.shift();
+          n.offs.push(n.snapAt - m.ts);
+          if (n.offs.length > 60) n.offs.shift();
+        }
+      }
       else if (m.t === "k") {
         const id = Math.random();
         setFeed((f) => [{ id, text: m.msg as string }, ...f].slice(0, 4));
@@ -449,13 +462,25 @@ export default function Arena({ players, me, projector, onChange }: Props) {
 
       // Interpolación de posiciones
       let mine: number[] | undefined;
+      // Se dibuja ~2 fotos en el pasado, interpolando en línea recta entre las dos que lo rodean
+      const hs = n.hist;
+      let ha: Hist | undefined, hb: Hist | undefined, hf = 0;
+      if (hs.length >= 2) {
+        const gap = hs[hs.length - 1].ts - hs[hs.length - 2].ts;
+        const rt = t - Math.min(...n.offs) - Math.max(90, gap * 2.2);
+        for (let q = hs.length - 1; q > 0; q--) {
+          if (hs[q - 1].ts <= rt) { ha = hs[q - 1]; hb = hs[q]; hf = Math.min(1, (rt - ha.ts) / Math.max(1, hb.ts - ha.ts)); break; }
+        }
+        if (!ha) { ha = hb = hs[0]; hf = 0; }
+      }
       const k = Math.min(1, dt * 18);
       for (const p of s.p) {
         const [i, x, y] = p;
         let d = n.disp.get(i);
         if (!d) { d = { x, y }; n.disp.set(i, d); }
-        d.x += (x - d.x) * k;
-        d.y += (y - d.y) * k;
+        const pa = ha?.p.get(i), pb = hb?.p.get(i);
+        if (pa && pb) { d.x = pa[0] + (pb[0] - pa[0]) * hf; d.y = pa[1] + (pb[1] - pa[1]) * hf; }
+        else { d.x += (x - d.x) * k; d.y += (y - d.y) * k; }
         if (i === n.myIdx) mine = p;
       }
 
@@ -658,8 +683,9 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       (s.e ?? []).forEach((e, k) => {
         let d = n.enemyDisp[k];
         if (!d) d = n.enemyDisp[k] = { x: e[0], y: e[1] };
-        d.x += (e[0] - d.x) * Math.min(1, dt * 10);
-        d.y += (e[1] - d.y) * Math.min(1, dt * 10);
+        const ea = ha?.e[k], eb = hb?.e[k];
+        if (ea && eb) { d.x = ea[0] + (eb[0] - ea[0]) * hf; d.y = ea[1] + (eb[1] - ea[1]) * hf; }
+        else { d.x += (e[0] - d.x) * Math.min(1, dt * 10); d.y += (e[1] - d.y) * Math.min(1, dt * 10); }
         if (vis(d.x, d.y)) (LV === 3 ? drawGinger : drawYeti)(ctx, d.x, d.y, t, e[2] === 1);
       });
       if (!s.e?.length) n.enemyDisp = [];

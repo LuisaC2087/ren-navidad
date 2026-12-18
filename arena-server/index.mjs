@@ -28,12 +28,30 @@ const POWERS = { shield: "🛡️ Escudo", nova: "💥 Ataque circular" };
 // (mantener igual que mapFor() en lib/arenaConfig.ts)
 // --------------------------------------------------------------------
 const TREE_R = 38;
-const TREE_SPOTS = [
-  [0.1625, 0.22], [0.8375, 0.23], [0.1625, 0.78], [0.8375, 0.77], [0.5, 0.17], [0.5, 0.83],
-  [0.3375, 0.33], [0.6625, 0.33], [0.3375, 0.67], [0.6625, 0.67], [0.25, 0.5], [0.75, 0.5],
-  [0.08, 0.5], [0.92, 0.5], [0.33, 0.1], [0.67, 0.1], [0.33, 0.9], [0.67, 0.9], [0.42, 0.5], [0.58, 0.5],
+// Un diseño de obstáculos por nivel (mantener igual que LEVEL_SPOTS en lib/arenaConfig.ts)
+const LEVEL_SPOTS = [
+  [ // 1 · Bosque nevado
+    [0.1625, 0.22], [0.8375, 0.23], [0.1625, 0.78], [0.8375, 0.77], [0.5, 0.17], [0.5, 0.83],
+    [0.3375, 0.33], [0.6625, 0.33], [0.3375, 0.67], [0.6625, 0.67], [0.25, 0.5], [0.75, 0.5],
+    [0.08, 0.5], [0.92, 0.5], [0.33, 0.1], [0.67, 0.1], [0.33, 0.9], [0.67, 0.9], [0.42, 0.5], [0.58, 0.5],
+  ],
+  [ // 2 · Lago congelado: anillo de cristales de hielo
+    [0.5, 0.2], [0.71, 0.29], [0.8, 0.5], [0.71, 0.71], [0.5, 0.8], [0.29, 0.71], [0.2, 0.5], [0.29, 0.29],
+    [0.12, 0.15], [0.88, 0.15], [0.12, 0.85], [0.88, 0.85], [0.5, 0.5], [0.38, 0.42], [0.62, 0.58],
+    [0.06, 0.5], [0.94, 0.5], [0.5, 0.06], [0.5, 0.94], [0.62, 0.42],
+  ],
+  [ // 3 · Pueblo de jengibre: calles en cuadrícula
+    [0.2, 0.25], [0.4, 0.25], [0.6, 0.25], [0.8, 0.25], [0.2, 0.75], [0.4, 0.75], [0.6, 0.75], [0.8, 0.75],
+    [0.3, 0.5], [0.7, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9], [0.1, 0.1], [0.9, 0.1],
+    [0.1, 0.9], [0.9, 0.9], [0.5, 0.38], [0.5, 0.62],
+  ],
 ];
-function mapFor(n) {
+const LEVEL_NAMES = ["Bosque Nevado", "Lago Congelado", "Pueblo de Jengibre"];
+const LEVELS = 3;
+// Enemigo (Yeti) por nivel: cuántos, velocidad y segundos entre lanzamientos
+const ENEMY = { R: 28, STUN: 1.5, RANGE: 520, BY_LEVEL: [null, { n: 1, speed: 140, every: 1.6 }, { n: 2, speed: 165, every: 1.2 }] };
+function mapFor(n, lv = 1) {
+  const TREE_SPOTS = LEVEL_SPOTS[lv - 1];
   const area = Math.min(40_000_000, Math.max(3_200_000, n * 260_000));
   const W = Math.round(Math.sqrt(area * 1.6) / 10) * 10;
   const H = Math.round(W / 1.6 / 10) * 10;
@@ -42,7 +60,7 @@ function mapFor(n) {
 }
 let TREES = [];
 function applyMap(n, force = false) {
-  const m = mapFor(n);
+  const m = mapFor(n, g.level);
   if (!force && Math.abs(m.W - C.W) / C.W < 0.08) return;
   C.W = m.W; C.H = m.H; TREES = m.trees;
   for (const p of g.players.values()) {
@@ -77,6 +95,9 @@ const g = {
   nextBall: 1,
   lastFrozen: null,
   result: null,
+  level: 1,
+  target: 0, // al quedar esta cantidad (o menos) se pasa al siguiente nivel
+  enemies: [],
   rosterDirty: true,
 };
 
@@ -151,11 +172,77 @@ function fire(p) {
   } else shot(p.fx, p.fy);
 }
 
+/** Pasa a los sobrevivientes al siguiente nivel: mapa nuevo, vida completa y enemigo. */
+function nextLevel() {
+  g.level++;
+  const alive = aliveList();
+  applyMap(alive.length, true);
+  for (const p of g.players.values()) if (!p.alive) { p.x = -5000; p.y = -5000; } // los congelados quedan fuera del mapa nuevo
+  for (const p of alive) {
+    Object.assign(p, { hp: C.HP, invuln: 0, outside: 0, mx: 0, my: 0, shieldUntil: 0, nova: false });
+    spawn(p);
+  }
+  const cfg = ENEMY.BY_LEVEL[g.level - 1];
+  g.enemies = [];
+  for (let k = 0; cfg && k < cfg.n; k++) {
+    const e = { x: 0, y: 0, stunUntil: 0, shotAt: now() + 3, speed: cfg.speed, every: cfg.every, R: C.R };
+    spawn(e);
+    g.enemies.push(e);
+  }
+  g.target = g.level < LEVELS ? Math.ceil(alive.length / 2) : 1;
+  g.balls = [];
+  g.gifts = [];
+  g.phase = "countdown";
+  g.startAt = now() + C.COUNTDOWN;
+  g.rosterDirty = true;
+  broadcast({ t: "k", msg: `🎉 ¡Nivel ${g.level}: ${LEVEL_NAMES[g.level - 1]}! Pasan ${alive.length}` });
+  console.log(`Nivel ${g.level} con ${alive.length} jugadores`);
+}
+
+function enemyHit(p, t, why) {
+  if (t < p.invuln || t < (p.shieldUntil || 0)) return;
+  p.hp -= 1;
+  p.invuln = t + C.INVULN;
+  if (p.hp <= 0) freeze(p, why);
+}
+
+function tickEnemies(t, dt) {
+  for (const e of g.enemies) {
+    let best = null, bd = Infinity;
+    for (const p of g.players.values()) {
+      if (!p.alive) continue;
+      const d = Math.hypot(p.x - e.x, p.y - e.y);
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (!best || t < e.stunUntil) continue;
+    const dx = (best.x - e.x) / (bd || 1), dy = (best.y - e.y) / (bd || 1);
+    if (bd > C.R + ENEMY.R - 4) {
+      e.x = clamp(e.x + dx * e.speed * dt, ENEMY.R, C.W - ENEMY.R);
+      e.y = clamp(e.y + dy * e.speed * dt, ENEMY.R, C.H - ENEMY.R);
+      for (const [tx, ty] of TREES) {
+        const ox = e.x - tx, oy = e.y - ty, d = Math.hypot(ox, oy), min = TREE_R + ENEMY.R;
+        if (d < min && d > 0.01) { e.x = tx + (ox * min) / d + -oy / d * 2; e.y = ty + (oy * min) / d + ox / d * 2; }
+      }
+    }
+    if (bd < C.R + ENEMY.R) {
+      enemyHit(best, t, "El Yeti lo atrapó 🦶");
+      best.x = clamp(best.x + dx * 40, C.R, C.W - C.R); best.y = clamp(best.y + dy * 40, C.R, C.H - C.R); // empujón
+      pushOutOfTrees(best);
+    }
+    if (bd < ENEMY.RANGE && t >= e.shotAt) {
+      e.shotAt = t + e.every;
+      const off = ENEMY.R + C.BALL_R + 2;
+      g.balls.push({ id: g.nextBall++, o: "yeti", sx: e.x + dx * off, sy: e.y + dy * off, x: e.x, y: e.y, dx, dy, t0: t });
+    }
+  }
+}
+
 async function startGame(duration) {
   if (g.phase === "countdown" || g.phase === "playing") return "La batalla ya está en curso";
   const ready = [...g.players.values()].filter((p) => p.connected);
   if (ready.length < 2) return "Se necesitan al menos 2 jugadores conectados a la arena";
   for (const p of [...g.players.values()]) if (!p.connected) g.players.delete(p.id);
+  g.level = 1;
   applyMap(g.players.size, true);
   for (const p of g.players.values()) {
     Object.assign(p, { alive: true, hp: C.HP, invuln: 0, outside: 0, mx: 0, my: 0, shieldUntil: 0, nova: false });
@@ -166,6 +253,8 @@ async function startGame(duration) {
   g.gifts = [];
   g.result = null;
   g.lastFrozen = null;
+  g.enemies = [];
+  g.target = Math.ceil(g.players.size / 2);
   g.phase = "countdown";
   g.startAt = now() + C.COUNTDOWN;
   g.rosterDirty = true;
@@ -190,6 +279,8 @@ function resetWarmup() {
   g.balls = [];
   g.gifts = [];
   g.result = null;
+  g.enemies = [];
+  if (g.level !== 1) { g.level = 1; applyMap(connectedCount(), true); }
   g.rosterDirty = true;
 }
 
@@ -241,6 +332,8 @@ function tick() {
     return true;
   });
 
+  if (g.phase === "playing") tickEnemies(t, dt);
+
   g.balls = g.balls.filter((b) => {
     const age = t - b.t0;
     if (age > C.BALL_LIFE) return false;
@@ -248,6 +341,11 @@ function tick() {
     b.y = b.sy + b.dy * C.BALL_SPEED * age;
     if (b.x < 0 || b.y < 0 || b.x > C.W || b.y > C.H) return false;
     if (inTree(b.x, b.y, C.BALL_R)) return false; // el árbol protege
+    if (b.o !== "yeti") {
+      for (const e of g.enemies) {
+        if (Math.hypot(e.x - b.x, e.y - b.y) < ENEMY.R + C.BALL_R) { e.stunUntil = t + ENEMY.STUN; return false; } // aturde al Yeti
+      }
+    }
     for (const p of g.players.values()) {
       if (!p.alive || p.id === b.o) continue;
       if (Math.hypot(p.x - b.x, p.y - b.y) > C.R + C.BALL_R) continue;
@@ -257,7 +355,7 @@ function tick() {
         p.invuln = t + C.INVULN;
         if (p.hp <= 0) {
           const o = g.players.get(b.o);
-          freeze(p, `${o ? o.name.split(" ")[0] : "Alguien"} lo convirtió en muñeco de nieve`);
+          freeze(p, b.o === "yeti" ? "Una bola del Yeti lo congeló 🧊" : `${o ? o.name.split(" ")[0] : "Alguien"} lo convirtió en muñeco de nieve`);
         }
       }
       return false;
@@ -267,7 +365,8 @@ function tick() {
 
   if (g.phase === "playing") {
     const alive = aliveList();
-    if (alive.length <= 1) {
+    if (g.level < LEVELS && alive.length > 1 && alive.length <= g.target) nextLevel();
+    else if (alive.length <= 1) {
       g.phase = "ended";
       g.result = { winner: alive[0]?.id ?? null, second: g.lastFrozen };
       console.log("Batalla terminada. Ganador:", alive[0]?.name);
@@ -287,6 +386,9 @@ function snapshot() {
     t: "s",
     ph: g.phase,
     mp: [C.W, C.H],
+    lv: g.level,
+    tg: g.target,
+    e: g.enemies.map((e) => [Math.round(e.x), Math.round(e.y), t < e.stunUntil ? 1 : 0]),
     cd: g.phase === "countdown" ? Math.ceil(g.startAt - t) : 0,
     tl: g.phase === "playing" ? Math.max(0, Math.ceil(g.startAt + g.duration - t)) : 0,
     z: Math.round(zoneR(t)),

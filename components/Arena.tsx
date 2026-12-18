@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Heart, Users, Timer, WifiOff, Snowflake } from "lucide-react";
 import Podium from "./Podium";
 import { rankArena, TopList } from "./Leaderboard";
-import { ARENA, treesFor } from "@/lib/arenaConfig";
+import { ARENA, ENEMY_R, LEVEL_NAMES, treesFor } from "@/lib/arenaConfig";
 import { arenaConnect, arenaConnected, arenaListen, arenaSend } from "@/lib/arena";
 import type { Player } from "@/types/game";
 
@@ -19,8 +19,11 @@ interface Snap {
   b: number[][]; // [id, x, y, dx*100, dy*100]
   w: { winner: string | null; second: string | null } | null;
   mp?: [number, number]; // tamaño del mapa
+  lv?: number; // nivel 1..3
+  tg?: number; // al quedar estos, se pasa de nivel
+  e?: number[][]; // Yetis [x, y, aturdido]
 }
-interface Hud { ph: Phase; cd: number; tl: number; alive: number; total: number; hp: number; meIn: boolean; meAlive: boolean; outside: boolean; shield: number; nova: boolean }
+interface Hud { ph: Phase; cd: number; tl: number; alive: number; total: number; hp: number; meIn: boolean; meAlive: boolean; outside: boolean; shield: number; nova: boolean; lv: number; tg: number }
 
 const COLORS = ["#7B2FBE", "#1E9BF0", "#F7A41D", "#C8102E", "#16a34a", "#E8B84A", "#db2777", "#0d9488", "#4f46e5", "#ea580c"];
 const { R, SPEED, BALL_SPEED, BALL_R, HP, TREE_R, COOLDOWN } = ARENA;
@@ -94,6 +97,115 @@ function drawGift(ctx: CanvasRenderingContext2D, x: number, y: number, t: number
   ctx.lineWidth = 2;
   ctx.strokeRect(x - s / 2, y - s / 2 + 4, s, s - 4);
 }
+/** Cristal de hielo (nivel 2). */
+function drawIce(ctx: CanvasRenderingContext2D, x: number, y: number, t: number, seed: number) {
+  const r = TREE_R;
+  ctx.beginPath();
+  ctx.ellipse(x, y + r * 0.8, r, r * 0.3, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(20,60,110,0.25)";
+  ctx.fill();
+  const spikes: [number, number, number][] = [[-0.45, 0.75, 0.32], [0.45, 0.7, 0.3], [0, 1.05, 0.4], [-0.2, 0.55, 0.22], [0.25, 0.5, 0.2]];
+  for (const [dx, h, wd] of spikes) {
+    const bx = x + dx * r, by = y + r * 0.7;
+    ctx.beginPath();
+    ctx.moveTo(bx - wd * r, by);
+    ctx.lineTo(bx, by - h * r * 1.6);
+    ctx.lineTo(bx + wd * r, by);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(186,230,253,0.9)";
+    ctx.fill();
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 0.5 + 0.5 * Math.sin(t / 300 + seed);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(x - 2, y - r * 0.9, 4, 4);
+  ctx.globalAlpha = 1;
+}
+
+/** Casita de jengibre (nivel 3). */
+function drawHouse(ctx: CanvasRenderingContext2D, x: number, y: number, t: number, seed: number) {
+  const r = TREE_R;
+  ctx.beginPath();
+  ctx.ellipse(x, y + r * 0.8, r, r * 0.3, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(80,40,10,0.3)";
+  ctx.fill();
+  ctx.fillStyle = "#b45309";
+  ctx.fillRect(x - r * 0.8, y - r * 0.2, r * 1.6, r);
+  ctx.beginPath();
+  ctx.moveTo(x - r, y - r * 0.15);
+  ctx.lineTo(x, y - r * 1.05);
+  ctx.lineTo(x + r, y - r * 0.15);
+  ctx.closePath();
+  ctx.fillStyle = "#fef3c7";
+  ctx.fill();
+  ctx.strokeStyle = "#C8102E";
+  ctx.lineWidth = 3;
+  ctx.setLineDash([6, 6]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#7c2d12";
+  ctx.fillRect(x - 7, y + r * 0.3, 14, r * 0.5);
+  ctx.fillStyle = Math.sin(t / 500 + seed) > 0 ? "#fde047" : "#facc15";
+  ctx.fillRect(x - r * 0.6, y, 10, 10);
+  ctx.fillRect(x + r * 0.6 - 10, y, 10, 10);
+  ORNAMENTS.slice(0, 4).forEach((col, k) => {
+    ctx.beginPath();
+    ctx.arc(x - r * 0.6 + k * r * 0.4, y - r * 0.2, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+  });
+}
+
+/** Yeti enemigo: persigue al jugador más cercano y lanza bolas. */
+function drawYeti(ctx: CanvasRenderingContext2D, x: number, y: number, t: number, stunned: boolean) {
+  const r = ENEMY_R, bob = Math.sin(t / 150) * 2;
+  ctx.beginPath();
+  ctx.ellipse(x, y + r - 2, r, r * 0.35, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(40,70,110,0.3)";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y + bob, r + 8, 0, Math.PI * 2);
+  ctx.fillStyle = stunned ? "rgba(125,211,252,0.35)" : "rgba(200,16,46,0.25)";
+  ctx.fill();
+  // pelaje
+  ctx.beginPath();
+  for (let k = 0; k < 14; k++) {
+    const a = (k / 14) * Math.PI * 2, rr = k % 2 ? r : r + 5;
+    ctx.lineTo(x + Math.cos(a) * rr, y + bob + Math.sin(a) * rr);
+  }
+  ctx.closePath();
+  ctx.fillStyle = "#f1f5f9";
+  ctx.fill();
+  ctx.strokeStyle = "#64748b";
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  // cara
+  ctx.beginPath();
+  ctx.ellipse(x, y + bob + 4, r * 0.62, r * 0.5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "#93c5fd";
+  ctx.fill();
+  ctx.fillStyle = stunned ? "#1e293b" : "#dc2626";
+  if (stunned) {
+    ctx.font = "bold 14px sans-serif";
+    ctx.fillText("✕ ✕", x, y + bob);
+    ctx.fillText("💫", x, y + bob - r - 10);
+  } else {
+    ctx.beginPath();
+    ctx.arc(x - 7, y + bob, 3.5, 0, Math.PI * 2);
+    ctx.arc(x + 7, y + bob, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(x - 8, y + bob + 10, 16, 3);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(x - 6, y + bob + 10, 3, 4);
+  ctx.fillRect(x + 3, y + bob + 10, 3, 4);
+  ctx.font = "bold 12px sans-serif";
+  label(ctx, "YETI", x, y + bob - r - (stunned ? 26 : 12), "#fca5a5");
+}
+
 /** Gorro de Papá Noel sobre un jugador. */
 function drawHat(ctx: CanvasRenderingContext2D, x: number, y: number, t: number) {
   const top = y - R - 14, sway = Math.sin(t / 400) * 3;
@@ -139,6 +251,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     disp: new Map<number, { x: number; y: number }>(),
     self: { x: 0, y: 0, init: false },
     cam: { sc: 1, ox: 0, oy: 0 },
+    enemyDisp: [] as { x: number; y: number }[],
   });
   const input = useRef({
     keys: new Set<string>(),
@@ -151,7 +264,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
   const [connected, setConnected] = useState(false);
   const [slow, setSlow] = useState(false);
   const [full, setFull] = useState(0);
-  const [hud, setHud] = useState<Hud>({ ph: "warmup", cd: 0, tl: 0, alive: 0, total: 0, hp: HP, meIn: false, meAlive: false, outside: false, shield: 0, nova: false });
+  const [hud, setHud] = useState<Hud>({ ph: "warmup", cd: 0, tl: 0, alive: 0, total: 0, hp: HP, meIn: false, meAlive: false, outside: false, shield: 0, nova: false, lv: 1, tg: 0 });
   const [result, setResult] = useState<Snap["w"]>(null);
   const [feed, setFeed] = useState<{ id: number; text: string }[]>([]);
   const meId = me?.id;
@@ -285,8 +398,9 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       const n = net.current, s = n.snap;
       if (!s) return;
       const W = s.mp?.[0] ?? ARENA.W, H = s.mp?.[1] ?? ARENA.H;
-      const mapKey = `${W}x${H}`;
-      if (treeCache.key !== mapKey) { treeCache.key = mapKey; treeCache.trees = treesFor(W, H); }
+      const LV = s.lv ?? 1;
+      const mapKey = `${W}x${H}x${LV}`;
+      if (treeCache.key !== mapKey) { treeCache.key = mapKey; treeCache.trees = treesFor(W, H, LV); }
       const TREES = treeCache.trees;
 
       // Interpolación de posiciones
@@ -348,8 +462,9 @@ export default function Arena({ players, me, projector, onChange }: Props) {
 
       // Suelo de nieve con montículos y destellos
       const grad = ctx.createRadialGradient(W / 2, H / 2, 50, W / 2, H / 2, Math.hypot(W, H) / 2);
-      grad.addColorStop(0, "#f4f9ff");
-      grad.addColorStop(1, "#cfe0f1");
+      const GROUND = [["#f4f9ff", "#cfe0f1"], ["#e0f4ff", "#7fbbe6"], ["#f6dfbb", "#d6a26a"]][LV - 1] ?? ["#f4f9ff", "#cfe0f1"];
+      grad.addColorStop(0, GROUND[0]);
+      grad.addColorStop(1, GROUND[1]);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, W, H);
       for (let k = 0; k < (W * H) / 60000; k++) {
@@ -357,7 +472,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         if (!vis(sx, sy)) continue;
         ctx.beginPath();
         ctx.ellipse(sx, sy, 60 + (k % 5) * 18, 18 + (k % 3) * 6, 0, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(160,190,220,0.18)";
+        ctx.fillStyle = LV === 2 ? "rgba(255,255,255,0.35)" : LV === 3 ? "rgba(255,255,255,0.22)" : "rgba(160,190,220,0.18)";
         ctx.fill();
       }
       ctx.fillStyle = "rgba(255,255,255,0.9)";
@@ -404,7 +519,8 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       ctx.setLineDash([]);
 
       // Árboles (bloquean bolas y jugadores)
-      TREES.forEach(([tx, ty], k) => { if (vis(tx, ty)) drawTree(ctx, tx, ty, t, k); });
+      const drawObstacle = LV === 2 ? drawIce : LV === 3 ? drawHouse : drawTree;
+      TREES.forEach(([tx, ty], k) => { if (vis(tx, ty)) drawObstacle(ctx, tx, ty, t, k); });
 
       // Regalos con poderes
       for (const gf of s.g ?? []) if (vis(gf[1], gf[2])) drawGift(ctx, gf[1], gf[2] + Math.sin(t / 250 + gf[0]) * 4, t, gf[0]);
@@ -494,6 +610,16 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         ctx.fillRect(bx0, by0, bw * prog, 4);
       }
 
+      // Yetis enemigos (interpolados)
+      (s.e ?? []).forEach((e, k) => {
+        let d = n.enemyDisp[k];
+        if (!d) d = n.enemyDisp[k] = { x: e[0], y: e[1] };
+        d.x += (e[0] - d.x) * Math.min(1, dt * 10);
+        d.y += (e[1] - d.y) * Math.min(1, dt * 10);
+        if (vis(d.x, d.y)) drawYeti(ctx, d.x, d.y, t, e[2] === 1);
+      });
+      if (!s.e?.length) n.enemyDisp = [];
+
       // Bolas de nieve (extrapoladas desde la última foto del servidor)
       const age = (t - n.snapAt) / 1000;
       for (const b of s.b) {
@@ -582,6 +708,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
           outside: mine ? mine[5] === 1 : false,
           shield: mine ? mine[6] ?? 0 : 0,
           nova: mine ? mine[7] === 1 : false,
+          lv: s.lv ?? 1, tg: s.tg ?? 0,
         };
         // Solo vuelve a pintar la interfaz si algo cambió
         setHud((o) => ((Object.keys(nh) as (keyof Hud)[]).every((key) => o[key] === nh[key]) ? o : nh));
@@ -662,6 +789,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
           )}
         </div>
         <div className="rounded-full border-2 border-white/80 bg-xmas-red/90 px-3 py-1 shadow-lg font-bold">
+          {hud.ph !== "warmup" && <span className="mr-1 text-xmas-gold">Nivel {hud.lv}/3 ·</span>}
           {hud.ph === "warmup" && "Calentamiento"}
           {hud.ph === "countdown" && "¡Prepárate!"}
           {hud.ph === "playing" && (
@@ -674,6 +802,11 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         <div className="flex items-center gap-1 rounded-full border-2 border-white/80 bg-xmas-red/90 px-3 py-1 shadow-lg font-bold">
           <Users className="h-4 w-4" /> {hud.alive}/{hud.total}
         </div>
+        {hud.ph === "playing" && hud.lv < 3 && hud.tg > 0 && (
+          <div className="rounded-full border-2 border-white/80 bg-xmas-pine/90 px-3 py-1 font-bold shadow-lg">
+            ⬆️ Pasan {hud.tg}
+          </div>
+        )}
       </div>
 
       {/* Poder activo */}
@@ -706,7 +839,10 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       )}
       {hud.ph === "countdown" && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-night/50">
-          <p className="text-xl font-bold text-xmas-gold">¡La batalla comienza en…!</p>
+          <p className="text-sm font-bold uppercase tracking-widest text-white/80">Nivel {hud.lv} de 3</p>
+          <p className="font-festive text-4xl font-bold text-xmas-gold sm:text-5xl">{LEVEL_NAMES[hud.lv - 1]}</p>
+          {hud.lv > 1 && <p className="mt-1 text-center text-base font-bold sm:text-lg">¡Cuidado con el Yeti{hud.lv === 3 ? " (son 2)" : ""}! Golpéalo con bolas para aturdirlo 🦶</p>}
+          {hud.lv < 3 && <p className="mt-1 text-sm text-slate-200">La mitad pasa al siguiente nivel</p>}
           <div key={hud.cd} className="animate-count text-7xl sm:text-9xl font-black">{Math.max(1, hud.cd)}</div>
         </div>
       )}

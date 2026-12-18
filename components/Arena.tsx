@@ -298,7 +298,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     self: { x: 0, y: 0, init: false },
     cam: { sc: 1, ox: 0, oy: 0 },
     enemyDisp: [] as { x: number; y: number }[],
-    myBalls: [] as { x0: number; y0: number; dx: number; dy: number; at: number; sid: number; seen: boolean }[], // tus bolas, dibujadas al instante
+    myBalls: [] as { x0: number; y0: number; dx: number; dy: number; vx: number; vy: number; at: number; sid: number; seen: boolean }[], // tus bolas, dibujadas al instante
     face: { x: 1, y: 0 }, // última dirección de movimiento
     hist: [] as Hist[], // últimas fotos para interpolar entre dos
     offs: [] as number[], // diferencia reloj local - reloj del servidor
@@ -345,7 +345,8 @@ export default function Arena({ players, me, projector, onChange }: Props) {
   const shoot = (aim?: { x: number; y: number } | null) => {
     const n = net.current, now = performance.now();
     if (now - n.myShotAt < COOLDOWN * 1000 + 40) return; // aún recargando (con margen por la red)
-    const msg: { t: string; ax?: number; ay?: number; px?: number; py?: number } = { t: "f" };
+    const mv = moveVec();
+    const msg: { t: string; ax?: number; ay?: number; px?: number; py?: number; vx?: number; vy?: number } = { t: "f", vx: +mv.x.toFixed(2), vy: +mv.y.toFixed(2) };
     if (n.self.init) { msg.px = Math.round(n.self.x); msg.py = Math.round(n.self.y); } // la bola sale de tu personaje
     const target = aim ?? input.current.mouse;
     let dx = n.face.x, dy = n.face.y;
@@ -363,7 +364,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       const dirs: [number, number][] = mineSnap[7] === 1
         ? Array.from({ length: 12 }, (_, q) => [Math.cos((q / 12) * Math.PI * 2), Math.sin((q / 12) * Math.PI * 2)])
         : [[dx, dy]];
-      for (const [ddx, ddy] of dirs) n.myBalls.push({ x0: n.self.x, y0: n.self.y, dx: ddx, dy: ddy, at: now, sid: -1, seen: false });
+      for (const [ddx, ddy] of dirs) n.myBalls.push({ x0: n.self.x, y0: n.self.y, dx: ddx, dy: ddy, vx: ddx * BALL_SPEED + mv.x * SPEED, vy: ddy * BALL_SPEED + mv.y * SPEED, at: now, sid: -1, seen: false });
     }
     n.myShotAt = now;
     navigator.vibrate?.(10);
@@ -723,7 +724,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         if (el > 0.8) return false;
         if (m.sid !== -1) { if (serverIds.has(m.sid)) m.seen = true; else if (m.seen) return false; } // el servidor dice que pegó
         else if (el > 0.5) return false; // el servidor no la aceptó
-        const bx = m.x0 + m.dx * (OFF + BALL_SPEED * el), by = m.y0 + m.dy * (OFF + BALL_SPEED * el);
+        const bx = m.x0 + m.dx * OFF + m.vx * el, by = m.y0 + m.dy * OFF + m.vy * el;
         if (bx < 0 || by < 0 || bx > W || by > H) return false;
         if (TREES.some(([tx, ty]) => Math.hypot(bx - tx, by - ty) < TREE_R + BALL_R)) return false;
         ballAt.push([bx, by]);
@@ -731,7 +732,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       });
       for (const b of s.b) {
         if (b[5] === n.myIdx && n.myBalls.some((m) => m.sid === b[0] || m.sid === -1)) continue;
-        ballAt.push([b[1] + (b[3] / 100) * BALL_SPEED * age, b[2] + (b[4] / 100) * BALL_SPEED * age]);
+        ballAt.push([b[1] + (b[6] ?? (b[3] / 100) * BALL_SPEED) * age, b[2] + (b[7] ?? (b[4] / 100) * BALL_SPEED) * age]);
       }
       for (const [bx, by] of ballAt) {
         if (!vis(bx, by)) continue;

@@ -155,14 +155,14 @@ function freeze(p, reason) {
   broadcast({ t: "k", msg: `⛄ ${p.name.split(" ")[0]}: ${reason}` });
 }
 
-function fire(p, ox = p.x, oy = p.y) {
+function fire(p, ox = p.x, oy = p.y, ivx = 0, ivy = 0) {
   const t = now();
   if (!p.alive || (g.phase !== "warmup" && g.phase !== "playing")) return;
   if (t - p.lastShot < C.COOLDOWN) return;
   p.lastShot = t;
   const off = C.R + C.BALL_R + 2;
   const shot = (dx, dy) =>
-    g.balls.push({ id: g.nextBall++, o: p.id, sx: ox + dx * off, sy: oy + dy * off, x: ox, y: oy, dx, dy, t0: t });
+    g.balls.push({ id: g.nextBall++, o: p.id, sx: ox + dx * off, sy: oy + dy * off, x: ox, y: oy, dx, dy, vx: dx * C.BALL_SPEED + ivx, vy: dy * C.BALL_SPEED + ivy, t0: t });
   if (p.nova) {
     p.nova = false;
     for (let k = 0; k < C.NOVA_BALLS; k++) {
@@ -232,7 +232,7 @@ function tickEnemies(t, dt) {
     if (bd < ENEMY.RANGE && t >= e.shotAt) {
       e.shotAt = t + e.every;
       const off = ENEMY.R + C.BALL_R + 2;
-      g.balls.push({ id: g.nextBall++, o: "yeti", sx: e.x + dx * off, sy: e.y + dy * off, x: e.x, y: e.y, dx, dy, t0: t });
+      g.balls.push({ id: g.nextBall++, o: "yeti", sx: e.x + dx * off, sy: e.y + dy * off, x: e.x, y: e.y, dx, dy, vx: dx * C.BALL_SPEED, vy: dy * C.BALL_SPEED, t0: t });
     }
   }
 }
@@ -337,8 +337,8 @@ function tick() {
   g.balls = g.balls.filter((b) => {
     const age = t - b.t0;
     if (age > C.BALL_LIFE) return false;
-    b.x = b.sx + b.dx * C.BALL_SPEED * age;
-    b.y = b.sy + b.dy * C.BALL_SPEED * age;
+    b.x = b.sx + b.vx * age; // la bola hereda el movimiento de quien la lanza
+    b.y = b.sy + b.vy * age;
     if (b.x < 0 || b.y < 0 || b.x > C.W || b.y > C.H) return false;
     if (inTree(b.x, b.y, C.BALL_R)) return false; // el árbol protege
     if (b.o !== "yeti") {
@@ -399,7 +399,7 @@ function snapshot() {
       Math.min(Math.round(C.COOLDOWN * 100), Math.round((t - (p.lastShot || 0)) * 100)), // recarga (centésimas)
     ]),
     g: g.gifts.map((x) => [x.id, Math.round(x.x), Math.round(x.y)]),
-    b: g.balls.map((b) => [b.id, Math.round(b.x), Math.round(b.y), Math.round(b.dx * 100), Math.round(b.dy * 100), g.players.get(b.o)?.i ?? -1]),
+    b: g.balls.map((b) => [b.id, Math.round(b.x), Math.round(b.y), Math.round(b.dx * 100), Math.round(b.dy * 100), g.players.get(b.o)?.i ?? -1, Math.round(b.vx), Math.round(b.vy)]),
     w: g.result,
   });
 }
@@ -476,7 +476,9 @@ wss.on("connection", (ws) => {
       const px = Number(m.px), py = Number(m.py);
       const ok = Number.isFinite(px) && Number.isFinite(py) && Math.hypot(px - p.x, py - p.y) < 160
         && px >= 0 && py >= 0 && px <= C.W && py <= C.H && !inTree(px, py, 0);
-      fire(p, ok ? px : p.x, ok ? py : p.y);
+      // Velocidad del lanzador (la que el jugador tenía en su pantalla), para que la bola siga su línea de mira
+      const mvx = clamp(Number(m.vx) || 0, -1, 1), mvy = clamp(Number(m.vy) || 0, -1, 1), ml = Math.max(1, Math.hypot(mvx, mvy));
+      fire(p, ok ? px : p.x, ok ? py : p.y, (mvx / ml) * C.SPEED, (mvy / ml) * C.SPEED);
     } else if (m.t === "admin") {
       if (m.pin !== ADMIN_PIN) return send(ws, { t: "err", msg: "PIN incorrecto" });
       if (m.cmd === "start") {

@@ -117,7 +117,7 @@ function GameBoard({ endAt, storageKey }: { endAt: number; storageKey: string })
                   className="animate-pop touch-manip absolute inset-0 flex items-center justify-center text-5xl active:scale-90 sm:text-6xl"
                   aria-label={item.kind}
                 >
-                  {KINDS[item.kind].emoji}
+                  {item.kind === "grinch" ? <Grumpy className="h-[70%] w-[70%]" /> : KINDS[item.kind].emoji}
                 </button>
               )}
               {fl.map((f) => (
@@ -135,7 +135,7 @@ function GameBoard({ endAt, storageKey }: { endAt: number; storageKey: string })
         })}
       </div>
       <p className="mt-3 text-center text-xs text-slate-400">
-        🎁 +10 · 🌟 +25 · 🪨/👺 −15
+        🎁 +10 · 🌟 +25 · 🪨/<Grumpy className="inline h-5 w-5 align-[-3px]" /> −15
       </p>
     </div>
   );
@@ -222,7 +222,7 @@ function Intro() {
       <p className="text-sm uppercase tracking-widest text-ren-blue">Juego 2</p>
       <h1 className="text-3xl font-black">🎁 Cazadores de Regalos</h1>
       <p className="mt-2 text-slate-300">Toca los regalos lo más rápido que puedas. ¡Evita el carbón y al Grinch!</p>
-      <p className="mt-2 text-sm text-slate-400">🎁 +10 · 🌟 +25 · 🪨/👺 −15</p>
+      <p className="mt-2 text-sm text-slate-400">🎁 +10 · 🌟 +25 · 🪨/<Grumpy className="inline h-5 w-5 align-[-3px]" /> −15</p>
     </div>
   );
 }
@@ -269,5 +269,24 @@ export function GiftHuntProjector({ state, players }: { state: GameState; player
         </>
       )}
     </section>
+  );
+}
+
+/** Duende gruñón verde que roba la Navidad (dibujo propio). */
+function Grumpy({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 100 100" className={className} aria-hidden>
+      <path d="M50 4 L78 30 L22 30 Z" fill="#d62828" />
+      <circle cx="80" cy="30" r="7" fill="#fff" />
+      <path d="M50 4 Q72 10 80 30" fill="none" stroke="#a51c1c" strokeWidth="2" />
+      <path d="M12 52 Q2 36 16 40 Q8 26 26 32 Q30 20 42 28 Q50 18 58 28 Q70 20 74 32 Q92 26 84 40 Q98 36 88 52 Q98 66 84 66 Q86 90 50 94 Q14 90 16 66 Q2 66 12 52Z" fill="#6fae2c" stroke="#3f6e14" strokeWidth="3" />
+      <rect x="18" y="26" width="64" height="9" rx="4.5" fill="#fff" />
+      <path d="M28 50 Q38 42 46 50" fill="none" stroke="#2c4d0c" strokeWidth="4" strokeLinecap="round" />
+      <path d="M54 50 Q62 42 72 50" fill="none" stroke="#2c4d0c" strokeWidth="4" strokeLinecap="round" />
+      <ellipse cx="37" cy="55" rx="7" ry="4" fill="#ffd60a" /><circle cx="39" cy="55" r="2.4" fill="#7a1d00" />
+      <ellipse cx="63" cy="55" rx="7" ry="4" fill="#ffd60a" /><circle cx="61" cy="55" r="2.4" fill="#7a1d00" />
+      <path d="M30 70 Q50 86 74 66" fill="#2c4d0c" stroke="#2c4d0c" strokeWidth="3" strokeLinejoin="round" />
+      <path d="M40 74 L43 79 L46 75 L50 80 L53 76" fill="none" stroke="#fff" strokeWidth="2" />
+    </svg>
   );
 }

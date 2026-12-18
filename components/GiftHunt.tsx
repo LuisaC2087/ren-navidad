@@ -209,7 +209,7 @@ export default function GiftHunt({ state, me, players }: { state: GameState; me:
         )}
       </div>
       {ranked.length >= 2 && (
-        <Podium winners={ranked.slice(0, 2)} title="🎁 Mejores cazadores" detail={(p) => `${p.gift_score} pts`} />
+        <Podium winners={ranked.slice(0, 1)} title="🏆 ¡Ganador de Cazadores de Regalos!" detail={(p) => `${p.gift_score} pts`} />
       )}
       <Leaderboard players={players} meId={me.id} />
     </div>
@@ -261,7 +261,7 @@ export function GiftHuntProjector({ state, players }: { state: GameState; player
             Puntajes recibidos: {finished} / {players.length}
           </p>
           {ranked.length >= 2 && (
-            <Podium big winners={ranked.slice(0, 2)} title="🏆 ¡Ganadores!" detail={(p) => `${p.gift_score} pts`} />
+            <Podium big winners={ranked.slice(0, 1)} title="🏆 ¡Ganador!" detail={(p) => `${p.gift_score} pts`} />
           )}
           <div className="mx-auto max-w-3xl">
             <Leaderboard players={players} projector />

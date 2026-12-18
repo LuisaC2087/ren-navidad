@@ -42,7 +42,7 @@ export default function Podium({ winners, title, subtitle, detail, big, confetti
             <span className={big ? "my-2 text-8xl" : "my-1 text-5xl"}>{w.avatar}</span>
             <span className={`font-extrabold ${big ? "text-4xl" : "text-xl"}`}>{w.name}</span>
             <span className={`mt-1 font-semibold ${i === 0 ? "text-xmas-gold" : "text-slate-300"} ${big ? "text-2xl" : "text-sm"}`}>
-              {i === 0 ? "1° lugar" : `${i + 1}° lugar`}
+              {i === 0 ? "🏆 Ganador" : `${i + 1}° lugar`}
               {detail ? ` · ${detail(w)}` : ""}
             </span>
           </div>

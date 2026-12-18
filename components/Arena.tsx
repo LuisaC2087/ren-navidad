@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Heart, Users, Timer, WifiOff, Snowflake } from "lucide-react";
 import Podium from "./Podium";
+import { rankArena, TopList } from "./Leaderboard";
 import { ARENA, treesFor } from "@/lib/arenaConfig";
 import { arenaConnect, arenaConnected, arenaListen, arenaSend } from "@/lib/arena";
 import type { Player } from "@/types/game";
@@ -75,10 +76,7 @@ function drawGift(ctx: CanvasRenderingContext2D, x: number, y: number, t: number
   const [box, ribbon] = WRAPS[id % WRAPS.length];
   const s = 30;
   const glow = 30 + Math.sin(t / 200) * 5;
-  const g = ctx.createRadialGradient(x, y, 4, x, y, glow);
-  g.addColorStop(0, "rgba(255,240,180,0.7)");
-  g.addColorStop(1, "rgba(255,240,180,0)");
-  ctx.fillStyle = g;
+  ctx.fillStyle = "rgba(255,236,160,0.35)";
   ctx.beginPath();
   ctx.arc(x, y, glow, 0, Math.PI * 2);
   ctx.fill();
@@ -335,6 +333,9 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         oy = (h - H * sc) / 2;
       }
       n.cam = { sc, ox, oy };
+      // Solo se dibuja lo que está en pantalla (en mapas grandes ahorra mucho trabajo)
+      const vx0 = -ox / sc - 90, vy0 = -oy / sc - 90, vx1 = (w - ox) / sc + 90, vy1 = (h - oy) / sc + 90;
+      const vis = (x: number, y: number) => x > vx0 && x < vx1 && y > vy0 && y < vy1;
       // Disparo continuo mientras se mantiene el botón/espacio
       if (input.current.held && mine && mine[4] === 1) shoot();
       ctx.save();
@@ -349,14 +350,17 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       ctx.fillRect(0, 0, W, H);
       for (let k = 0; k < (W * H) / 60000; k++) {
         const sx = (k * 373.7) % W, sy = (k * 211.3 + (k % 7) * 97) % H;
+        if (!vis(sx, sy)) continue;
         ctx.beginPath();
         ctx.ellipse(sx, sy, 60 + (k % 5) * 18, 18 + (k % 3) * 6, 0, 0, Math.PI * 2);
         ctx.fillStyle = "rgba(160,190,220,0.18)";
         ctx.fill();
       }
       ctx.fillStyle = "rgba(255,255,255,0.9)";
-      for (let k = 0; k < (W * H) / 9000; k++) {
+      // Destellos: con el mapa completo en pantalla son invisibles, así que se omiten
+      if (sc > 0.35) for (let k = 0; k < (W * H) / 9000; k++) {
         const sx = (k * 97.13) % W, sy = (k * 53.71 + k * k * 0.37) % H;
+        if (!vis(sx, sy)) continue;
         const tw = 0.5 + 0.5 * Math.sin(t / 500 + k);
         ctx.globalAlpha = tw;
         ctx.fillRect(sx, sy, 2.5, 2.5);
@@ -396,10 +400,10 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       ctx.setLineDash([]);
 
       // Árboles (bloquean bolas y jugadores)
-      TREES.forEach(([tx, ty], k) => drawTree(ctx, tx, ty, t, k));
+      TREES.forEach(([tx, ty], k) => { if (vis(tx, ty)) drawTree(ctx, tx, ty, t, k); });
 
       // Regalos con poderes
-      for (const gf of s.g ?? []) drawGift(ctx, gf[1], gf[2] + Math.sin(t / 250 + gf[0]) * 4, t, gf[0]);
+      for (const gf of s.g ?? []) if (vis(gf[1], gf[2])) drawGift(ctx, gf[1], gf[2] + Math.sin(t / 250 + gf[0]) * 4, t, gf[0]);
 
       const pos = (i: number) => (i === n.myIdx && self.init ? self : n.disp.get(i)!);
 
@@ -407,6 +411,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       for (const p of s.p) {
         if (p[4]) continue;
         const d = pos(p[0]);
+        if (!vis(d.x, d.y)) continue;
         const info = n.roster.get(p[0]);
         ctx.font = "36px serif";
         ctx.fillText("⛄", d.x, d.y);
@@ -421,6 +426,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         const [i, , , hp, alive, out, shield, nova, since] = p;
         if (!alive) continue;
         const d = pos(i);
+        if (!vis(d.x, d.y)) continue;
         const info = n.roster.get(i);
         const isMe = i === n.myIdx;
         if (shield) {
@@ -489,6 +495,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       for (const b of s.b) {
         const bx = b[1] + (b[3] / 100) * BALL_SPEED * age;
         const by = b[2] + (b[4] / 100) * BALL_SPEED * age;
+        if (!vis(bx, by)) continue;
         ctx.beginPath();
         ctx.ellipse(bx, by + 8, BALL_R, BALL_R * 0.4, 0, 0, Math.PI * 2);
         ctx.fillStyle = "rgba(40,70,110,0.25)";
@@ -561,7 +568,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
 
       if (t - hudAt > 200) {
         hudAt = t;
-        setHud({
+        const nh: Hud = {
           ph: s.ph, cd: s.cd, tl: s.tl,
           alive: s.p.filter((p) => p[4] === 1).length,
           total: s.p.length,
@@ -571,7 +578,9 @@ export default function Arena({ players, me, projector, onChange }: Props) {
           outside: mine ? mine[5] === 1 : false,
           shield: mine ? mine[6] ?? 0 : 0,
           nova: mine ? mine[7] === 1 : false,
-        });
+        };
+        // Solo vuelve a pintar la interfaz si algo cambió
+        setHud((o) => ((Object.keys(nh) as (keyof Hud)[]).every((key) => o[key] === nh[key]) ? o : nh));
         setResult((r) => (JSON.stringify(r) === JSON.stringify(s.w) ? r : s.w));
       }
     };
@@ -618,9 +627,9 @@ export default function Arena({ players, me, projector, onChange }: Props) {
     if (j && j.id === e.pointerId) { input.current.joy = null; input.current.jx = 0; input.current.jy = 0; }
   };
 
-  const podium = result
-    ? [result.winner, result.second].map((id) => players.find((p) => p.id === id)).filter((p): p is Player => !!p)
-    : [];
+  const winnerP = result?.winner ? players.find((p) => p.id === result.winner) : undefined;
+  const podium = winnerP ? [winnerP] : [];
+  const arenaTop = winnerP ? [winnerP, ...rankArena(players).filter((p) => p.id !== winnerP.id)] : [];
   const meDb = me ? players.find((p) => p.id === me.id) : undefined;
 
   return (
@@ -666,8 +675,8 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       {/* Poder activo */}
       {me && hud.meAlive && (hud.shield > 0 || hud.nova) && (
         <div className="pointer-events-none absolute inset-x-0 top-11 flex justify-center gap-2 text-sm font-bold">
-          {hud.shield > 0 && <span className="animate-pop rounded-full bg-sky-500/80 px-3 py-1">🛡️ Escudo {hud.shield}s</span>}
-          {hud.nova && <span className="animate-pop rounded-full bg-ren-orange/90 px-3 py-1 text-night">💥 Ataque circular listo: ¡lanza!</span>}
+          {hud.shield > 0 && <span className="rounded-full bg-sky-500/80 px-3 py-1">🛡️ Escudo {hud.shield}s</span>}
+          {hud.nova && <span className="rounded-full bg-ren-orange/90 px-3 py-1 text-night">💥 Ataque circular listo: ¡lanza!</span>}
         </div>
       )}
 
@@ -724,8 +733,9 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         </div>
       )}
       {hud.ph === "ended" && podium.length > 0 && (
-        <div className="absolute inset-0 flex items-center justify-center overflow-y-auto bg-night/85 p-4">
-          <Podium big={projector} winners={podium} title="🏆 ¡Último en pie!" subtitle="Ganadores de la Batalla de Nieve" />
+        <div className="absolute inset-0 flex flex-col items-center justify-start gap-6 overflow-y-auto bg-night/85 p-4 pt-8">
+          <Podium big={projector} winners={podium} title="🏆 ¡Último en pie!" subtitle="Ganador de la Batalla de Nieve" />
+          <TopList ranked={arenaTop} title="Top 10 de la batalla" meId={me?.id} projector={projector} detail={(_, i) => (i === 0 ? "Ganador" : `${i + 1}° lugar`)} />
         </div>
       )}
 
@@ -735,7 +745,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
           type="button"
           aria-label="Lanzar bola de nieve"
           onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); shoot(null); }}
-          className={`touch-manip absolute bottom-6 right-6 flex h-20 w-20 items-center justify-center rounded-full border-4 shadow-xl active:scale-90 ${hud.nova ? "animate-glow border-xmas-gold bg-ren-orange/90 shadow-ren-orange/50" : "border-white/70 bg-ren-blue/80 shadow-ren-blue/40"}`}
+          className={`touch-manip absolute bottom-6 right-6 flex h-20 w-20 items-center justify-center rounded-full border-4 shadow-xl active:scale-90 ${hud.nova ? "border-xmas-gold bg-ren-orange/90 shadow-ren-orange/50" : "border-white/70 bg-ren-blue/80 shadow-ren-blue/40"}`}
         >
           <Snowflake className="h-10 w-10" />
         </button>

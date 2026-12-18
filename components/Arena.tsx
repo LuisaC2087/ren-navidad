@@ -466,8 +466,10 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       const hs = n.hist;
       let ha: Hist | undefined, hb: Hist | undefined, hf = 0;
       if (hs.length >= 2) {
-        const gap = hs[hs.length - 1].ts - hs[hs.length - 2].ts;
-        const rt = t - Math.min(...n.offs) - Math.max(90, gap * 2.2);
+        // Margen estable: 2,6 veces el intervalo normal entre fotos (130 ms a 20/s), aguanta fotos que llegan agrupadas
+        const gaps = hs.slice(1).map((h, q) => h.ts - hs[q].ts).sort((u, v) => u - v);
+        const gap = gaps[gaps.length >> 1] || 50;
+        const rt = t - Math.min(...n.offs) - Math.max(130, gap * 2.6);
         for (let q = hs.length - 1; q > 0; q--) {
           if (hs[q - 1].ts <= rt) { ha = hs[q - 1]; hb = hs[q]; hf = Math.min(1, (rt - ha.ts) / Math.max(1, hb.ts - ha.ts)); break; }
         }

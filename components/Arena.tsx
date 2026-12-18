@@ -435,7 +435,6 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       const s = `${v.x.toFixed(2)},${v.y.toFixed(2)}`;
       const now = performance.now();
       const moving = v.x !== 0 || v.y !== 0;
-      if (s !== last && !moving) net.current.stopAt = now;
       // En movimiento se envía cada 50 ms con la posición; quieto, solo al cambiar o cada segundo
       if (s !== last || moving || now - lastAt > 1000) {
         const me2 = net.current.self;
@@ -525,6 +524,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         // (misma física que el servidor) y solo se corrige suave al quedarte quieto.
         const ex = x - self.x, ey = y - self.y, err = Math.hypot(ex, ey);
         const moving = alive && (s.ph === "warmup" || s.ph === "playing") && (moveVec().x !== 0 || moveVec().y !== 0);
+        if (moving) n.stopAt = t; // se mide desde el último cuadro en que te moviste
         if (err > 260 || !alive) { self.x = x; self.y = y; }
         // Al frenar, las fotos que llegan aún traen posiciones viejas: se espera a que el servidor se ponga al día
         else if (!moving && t - n.stopAt > 450 && err > 4) { const c = Math.min(1, dt * 4); self.x += ex * c; self.y += ey * c; }

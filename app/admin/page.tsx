@@ -205,22 +205,22 @@ function AdminPanel() {
         </div>
       )}
       {/* Barra superior de proyección */}
-      <header className="flex items-center justify-between gap-4 border-b border-white/10 bg-night/80 px-6 py-3 backdrop-blur">
-        <div className="flex items-center gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-night/80 px-3 py-2 backdrop-blur sm:px-6 sm:py-3">
+        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
           <Logo size="md" />
           <div>
-            <h1 className="text-2xl font-black">Fiesta de Navidad <span className="brand-text">ren®</span></h1>
+            <h1 className="text-lg font-black leading-tight sm:text-2xl">Fiesta de Navidad <span className="brand-text">ren®</span></h1>
             <p className="text-sm text-slate-400">{STATUS_LABEL[state.status]}</p>
           </div>
         </div>
-        <div className="flex items-center gap-4">
-          <div className="glass flex items-center gap-2 rounded-2xl px-4 py-2">
+        <div className="flex items-center gap-2 sm:gap-4">
+          <div className="glass flex items-center gap-2 rounded-2xl px-3 py-1.5 sm:px-4 sm:py-2">
             <Users className="h-6 w-6 text-ren-blue" />
-            <span className="text-3xl font-black tabular-nums">{players.length}</span>
-            <span className="text-sm text-slate-400">conectados</span>
+            <span className="text-2xl font-black tabular-nums sm:text-3xl">{players.length}</span>
+            <span className="hidden text-sm text-slate-400 sm:inline">conectados</span>
           </div>
           {state.status !== "LOBBY" && url && (
-            <div className="rounded-xl bg-white p-1.5">
+            <div className="hidden rounded-xl bg-white p-1.5 sm:block">
               <QRCodeSVG value={url} size={64} />
             </div>
           )}
@@ -235,17 +235,17 @@ function AdminPanel() {
       </header>
       <div className="brand-bar h-1" />
 
-      <div className="flex flex-1">
+      <div className="flex flex-1 flex-col lg:flex-row">
         {/* Área de proyección */}
-        <main className="flex-1 overflow-y-auto p-6 lg:p-10">
+        <main className="min-w-0 flex-1 overflow-y-auto p-3 sm:p-6 lg:p-10">
           {state.status === "LOBBY" && (
             <div className="grid gap-8 lg:grid-cols-[auto_1fr]">
               <div className="flex flex-col items-center gap-4 text-center">
                 <div className="rounded-3xl bg-white p-5 shadow-2xl">
-                  {url && <QRCodeSVG value={url} size={280} level="M" />}
+                  {url && <QRCodeSVG value={url} size={280} level="M" style={{ width: "min(280px, 60vw)", height: "auto" }} />}
                 </div>
                 <p className="text-xl text-slate-300">Escanea para unirte</p>
-                <p className="break-all font-mono text-2xl font-bold text-xmas-gold">{url.replace(/^https?:\/\//, "")}</p>
+                <p className="break-all font-mono text-lg font-bold text-xmas-gold sm:text-2xl">{url.replace(/^https?:\/\//, "")}</p>
                 {isLocal && (
                   <p className="max-w-xs rounded-lg bg-xmas-red/30 px-3 py-2 text-sm text-red-100">
                     ⚠️ «localhost» solo funciona en este computador. Los celulares no podrán entrar.
@@ -262,7 +262,7 @@ function AdminPanel() {
           )}
           {state.status === "BATTLE_ROYALE" &&
             (isArenaMode(state) ? (
-              <div className="h-[calc(100dvh-150px)]">
+              <div className="h-[70dvh] lg:h-[calc(100dvh-150px)]">
                 <Arena players={players} projector />
               </div>
             ) : (
@@ -274,7 +274,7 @@ function AdminPanel() {
 
         {/* Controles */}
         {controls && (
-          <aside className="w-72 shrink-0 space-y-5 overflow-y-auto border-l border-white/10 bg-night/70 p-4 backdrop-blur">
+          <aside className="order-first w-full shrink-0 space-y-5 overflow-y-auto border-b border-white/10 bg-night/70 p-4 backdrop-blur lg:order-none lg:w-72 lg:border-b-0 lg:border-l">
             <section className="space-y-2">
               <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400">Estado del evento</h2>
               <div className="grid grid-cols-2 gap-2">

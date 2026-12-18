@@ -707,7 +707,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
       {hud.ph === "countdown" && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-night/50">
           <p className="text-xl font-bold text-xmas-gold">¡La batalla comienza en…!</p>
-          <div key={hud.cd} className="animate-count text-9xl font-black">{Math.max(1, hud.cd)}</div>
+          <div key={hud.cd} className="animate-count text-7xl sm:text-9xl font-black">{Math.max(1, hud.cd)}</div>
         </div>
       )}
       {hud.ph === "warmup" && connected && (

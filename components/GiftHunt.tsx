@@ -173,7 +173,7 @@ export default function GiftHunt({ state, me, players }: { state: GameState; me:
     return (
       <div className="flex flex-col items-center py-10 text-center">
         <Intro />
-        <div key={Math.ceil((start - now) / 1000)} className="animate-count mt-6 text-9xl font-black">
+        <div key={Math.ceil((start - now) / 1000)} className="animate-count mt-6 text-7xl sm:text-9xl font-black">
           {Math.max(1, Math.ceil((start - now) / 1000))}
         </div>
       </div>
@@ -243,13 +243,13 @@ export function GiftHuntProjector({ state, players }: { state: GameState; player
       </div>
       {phase === "waiting" && <p className="text-3xl text-slate-300">Prepárense… el anfitrión iniciará la partida.</p>}
       {phase === "countdown" && start && (
-        <div key={Math.ceil((start - now) / 1000)} className="animate-count text-[12rem] font-black leading-none">
+        <div key={Math.ceil((start - now) / 1000)} className="animate-count text-8xl font-black sm:text-[12rem] leading-none">
           {Math.max(1, Math.ceil((start - now) / 1000))}
         </div>
       )}
       {phase === "playing" && end && (
         <div>
-          <div className={`text-[10rem] font-black leading-none ${end - now < 10000 ? "text-red-400" : "text-xmas-gold"}`}>
+          <div className={`text-7xl font-black sm:text-[10rem] leading-none ${end - now < 10000 ? "text-red-400" : "text-xmas-gold"}`}>
             {Math.ceil((end - now) / 1000)}
           </div>
           <p className="text-3xl text-slate-300">¡A cazar regalos! 🎁🌟</p>

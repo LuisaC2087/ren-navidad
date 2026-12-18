@@ -14,7 +14,7 @@ export default function FinalScreen({ state, players, projector }: { state: Game
 
   return (
     <section className="space-y-10 text-center">
-      <h1 className={`brand-text font-black ${projector ? "text-6xl" : "text-3xl"}`}>🎄 ¡Feliz Navidad! 🎄</h1>
+      <h1 className={`brand-text font-black ${projector ? "text-4xl sm:text-6xl" : "text-3xl"}`}>🎄 ¡Feliz Navidad! 🎄</h1>
       <div className={`grid gap-10 ${projector ? "lg:grid-cols-2" : ""}`}>
         {brWinner.length > 0 && (
           <div className="space-y-5">

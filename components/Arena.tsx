@@ -158,6 +158,50 @@ function drawHouse(ctx: CanvasRenderingContext2D, x: number, y: number, t: numbe
   });
 }
 
+/** Hombre de jengibre malvado (enemigo del nivel 3). */
+function drawGinger(ctx: CanvasRenderingContext2D, x: number, y: number, t: number, stunned: boolean) {
+  const r = ENEMY_R, bob = Math.sin(t / 130) * 2, sw = Math.sin(t / 110) * 0.35;
+  ctx.beginPath();
+  ctx.ellipse(x, y + r, r * 0.9, r * 0.3, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(80,40,10,0.3)";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y + bob, r + 8, 0, Math.PI * 2);
+  ctx.fillStyle = stunned ? "rgba(125,211,252,0.35)" : "rgba(200,16,46,0.25)";
+  ctx.fill();
+  ctx.save();
+  ctx.translate(x, y + bob);
+  ctx.fillStyle = "#b45309";
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2.5;
+  // brazos y piernas
+  const limb = (ax: number, ay: number, ang: number, len: number) => {
+    ctx.save(); ctx.translate(ax, ay); ctx.rotate(ang);
+    ctx.beginPath(); ctx.roundRect(-5, 0, 10, len, 5); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  };
+  limb(-10, 2, 1.9 + sw, 18); limb(10, 2, -1.9 - sw, 18);
+  limb(-6, 12, 0.35 - sw, 17); limb(6, 12, -0.35 + sw, 17);
+  ctx.beginPath(); ctx.ellipse(0, 6, 13, 15, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, -14, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // botones de caramelo
+  ["#C8102E", "#16a34a", "#C8102E"].forEach((c, k) => { ctx.beginPath(); ctx.arc(0, 0 + k * 6, 2.6, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill(); });
+  // cara malvada
+  if (stunned) {
+    ctx.fillStyle = "#1e293b"; ctx.font = "bold 10px sans-serif"; ctx.fillText("✕ ✕", 0, -15);
+    ctx.font = "14px serif"; ctx.fillText("💫", 0, -34);
+  } else {
+    ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-8, -20); ctx.lineTo(-2, -17); ctx.moveTo(8, -20); ctx.lineTo(2, -17); ctx.stroke();
+    ctx.fillStyle = "#dc2626";
+    ctx.beginPath(); ctx.arc(-4.5, -14.5, 2.2, 0, Math.PI * 2); ctx.arc(4.5, -14.5, 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-5, -8); ctx.quadraticCurveTo(0, -11, 5, -8); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.font = "bold 12px sans-serif";
+  label(ctx, "JENGIBRE MALVADO", x, y + bob - r - (stunned ? 26 : 14), "#fca5a5");
+}
+
 /** Yeti enemigo: persigue al jugador más cercano y lanza bolas. */
 function drawYeti(ctx: CanvasRenderingContext2D, x: number, y: number, t: number, stunned: boolean) {
   const r = ENEMY_R, bob = Math.sin(t / 150) * 2;
@@ -405,7 +449,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
 
       // Interpolación de posiciones
       let mine: number[] | undefined;
-      const k = Math.min(1, dt * 12);
+      const k = Math.min(1, dt * 18);
       for (const p of s.p) {
         const [i, x, y] = p;
         let d = n.disp.get(i);
@@ -616,7 +660,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         if (!d) d = n.enemyDisp[k] = { x: e[0], y: e[1] };
         d.x += (e[0] - d.x) * Math.min(1, dt * 10);
         d.y += (e[1] - d.y) * Math.min(1, dt * 10);
-        if (vis(d.x, d.y)) drawYeti(ctx, d.x, d.y, t, e[2] === 1);
+        if (vis(d.x, d.y)) (LV === 3 ? drawGinger : drawYeti)(ctx, d.x, d.y, t, e[2] === 1);
       });
       if (!s.e?.length) n.enemyDisp = [];
 
@@ -841,7 +885,7 @@ export default function Arena({ players, me, projector, onChange }: Props) {
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-night/50">
           <p className="text-sm font-bold uppercase tracking-widest text-white/80">Nivel {hud.lv} de 3</p>
           <p className="font-festive text-4xl font-bold text-xmas-gold sm:text-5xl">{LEVEL_NAMES[hud.lv - 1]}</p>
-          {hud.lv > 1 && <p className="mt-1 text-center text-base font-bold sm:text-lg">¡Cuidado con el Yeti{hud.lv === 3 ? " (son 2)" : ""}! Golpéalo con bolas para aturdirlo 🦶</p>}
+          {hud.lv > 1 && <p className="mt-1 text-center text-base font-bold sm:text-lg">{hud.lv === 3 ? "¡Cuidado con los 2 Jengibres Malvados! 🍪" : "¡Cuidado con el Yeti! 🦶"} Golpéalo con bolas para aturdirlo</p>}
           {hud.lv < 3 && <p className="mt-1 text-sm text-slate-200">La mitad pasa al siguiente nivel</p>}
           <div key={hud.cd} className="animate-count text-7xl sm:text-9xl font-black">{Math.max(1, hud.cd)}</div>
         </div>

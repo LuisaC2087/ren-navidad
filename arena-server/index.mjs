@@ -225,7 +225,7 @@ function tickEnemies(t, dt) {
       }
     }
     if (bd < C.R + ENEMY.R) {
-      enemyHit(best, t, "El Yeti lo atrapó 🦶");
+      enemyHit(best, t, g.level === 3 ? "El Jengibre Malvado lo atrapó 🍪" : "El Yeti lo atrapó 🦶");
       best.x = clamp(best.x + dx * 40, C.R, C.W - C.R); best.y = clamp(best.y + dy * 40, C.R, C.H - C.R); // empujón
       pushOutOfTrees(best);
     }
@@ -355,7 +355,7 @@ function tick() {
         p.invuln = t + C.INVULN;
         if (p.hp <= 0) {
           const o = g.players.get(b.o);
-          freeze(p, b.o === "yeti" ? "Una bola del Yeti lo congeló 🧊" : `${o ? o.name.split(" ")[0] : "Alguien"} lo convirtió en muñeco de nieve`);
+          freeze(p, b.o === "yeti" ? (g.level === 3 ? "Una galleta del Jengibre Malvado lo congeló 🍪" : "Una bola del Yeti lo congeló 🧊") : `${o ? o.name.split(" ")[0] : "Alguien"} lo convirtió en muñeco de nieve`);
         }
       }
       return false;
@@ -497,5 +497,7 @@ setInterval(() => {
   stats.tickMs = stats.tickMs * 0.95 + ms * 0.05;
   stats.tickMax = Math.max(stats.tickMax, ms);
 }, 1000 / C.TICK);
-setInterval(snapshot, 1000 / C.SNAP);
+// Fotos a 20/s con pocos jugadores (más fluido) y a 10/s con muchos (menos datos)
+let snapN = 0;
+setInterval(() => { snapN++; if (connectedCount() <= 40 || snapN % 2 === 0) snapshot(); }, 1000 / 20);
 http.listen(PORT, () => console.log(`❄️  Arena ren® escuchando en el puerto ${PORT}`));

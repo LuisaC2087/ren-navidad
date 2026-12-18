@@ -491,7 +491,7 @@ wss.on("connection", (ws) => {
 });
 
 applyMap(0, true);
-// Paso fijo de 60/s; las fotos salen del mismo bucle cada 3 pasos (20/s) o cada 6 con más de 40 jugadores,
+// Paso fijo de 60/s; las fotos salen del mismo bucle cada 3 pasos (20/s) o cada 6 con más de 90 jugadores,
 // así cada foto avanza siempre lo mismo y el movimiento se ve parejo.
 let simMs = 0, nTick = 0, lastReal = performance.now();
 setInterval(() => {
@@ -508,7 +508,7 @@ setInterval(() => {
     stats.tickMax = Math.max(stats.tickMax, ms);
     simMs += 1000 / C.TICK;
     nTick++;
-    if (nTick % (connectedCount() <= 40 ? 3 : 6) === 0) snapshot();
+    if (nTick % (connectedCount() <= 90 ? 3 : 6) === 0) snapshot();
   }
 }, 1000 / C.TICK / 2);
 http.listen(PORT, () => console.log(`❄️  Arena ren® escuchando en el puerto ${PORT}`));
